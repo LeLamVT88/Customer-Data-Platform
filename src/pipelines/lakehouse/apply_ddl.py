@@ -52,6 +52,13 @@ def split_statements(sql: str) -> list[str]:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Apply the lakehouse DDL.")
     parser.add_argument("--file", default="01_bronze.sql", help="SQL file inside src/pipelines/lakehouse/sql")
+    parser.add_argument(
+        "--drop",
+        action="store_true",
+        help="Drop the tables first. CREATE TABLE IF NOT EXISTS never changes an "
+             "existing schema, so a schema change needs an explicit drop or an "
+             "ALTER TABLE.",
+    )
     args = parser.parse_args()
 
     sql_path = SQL_DIR / args.file
@@ -67,6 +74,17 @@ def main() -> int:
         spark.sql(statement).collect()
         head = " ".join(statement.split())[:70]
         print(f"  ok  {head}")
+
+    if args.drop:
+        print("\nDropping the existing tables ...")
+        for namespace in ("bronze", "silver", "gold"):
+            for table in spark.sql(f"SHOW TABLES IN cdp.{namespace}").collect():
+                name = table.tableName
+                spark.sql(f"DROP TABLE cdp.{namespace}.{name}").collect()
+                print(f"  dropped cdp.{namespace}.{name}")
+        for statement in statements:
+            spark.sql(statement).collect()
+        print("Recreated from the DDL.")
 
     print()
     for namespace in spark.sql("SHOW NAMESPACES IN cdp").collect():

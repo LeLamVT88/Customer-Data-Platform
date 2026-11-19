@@ -94,7 +94,48 @@ def main() -> int:
         check("event_date matches to_date(event_time)", rows.bad_date == 0)
         check("source_file_checksum is always set", rows.no_checksum == 0, f"{rows.total} rows")
 
-    print("\n6. Time travel")
+    print("\n6. Web events contract")
+    if "web_events" in tables:
+        rows = spark.sql(
+            """
+            SELECT
+              COUNT(*) AS total,
+              SUM(CASE WHEN event_id IS NULL THEN 1 ELSE 0 END) AS no_event_id,
+              SUM(CASE WHEN event_name IS NULL THEN 1 ELSE 0 END) AS no_event_name,
+              SUM(CASE WHEN event_schema IS NULL THEN 1 ELSE 0 END) AS no_event_schema,
+              SUM(CASE WHEN payload IS NULL THEN 1 ELSE 0 END) AS no_payload,
+              SUM(CASE WHEN contexts IS NULL THEN 1 ELSE 0 END) AS no_contexts,
+              SUM(CASE WHEN raw_tsv IS NULL THEN 1 ELSE 0 END) AS no_raw_tsv,
+              SUM(CASE WHEN source_system <> 'snowplow_web' THEN 1 ELSE 0 END) AS wrong_source,
+              SUM(CASE WHEN kafka_topic IS NULL THEN 1 ELSE 0 END) AS no_topic,
+              SUM(CASE WHEN session_id IS NULL THEN 1 ELSE 0 END) AS no_session,
+              SUM(CASE WHEN anonymous_id IS NULL THEN 1 ELSE 0 END) AS no_anonymous
+            FROM cdp.bronze.web_events
+            """
+        ).collect()[0]
+        check("event_id is always set", rows.no_event_id == 0, f"{rows.total} rows")
+        check("event_name is always set", rows.no_event_name == 0)
+        check("event_schema is always set", rows.no_event_schema == 0)
+        check("payload is always kept", rows.no_payload == 0)
+        check("contexts is always kept", rows.no_contexts == 0)
+        check("the raw TSV row is always kept", rows.no_raw_tsv == 0)
+        check("source_system is always 'snowplow_web'", rows.wrong_source == 0)
+        check("kafka_topic is always set", rows.no_topic == 0)
+        check("session_id is always set", rows.no_session == 0)
+        check("anonymous_id is always set", rows.no_anonymous == 0)
+
+        # customer_id must only appear when the source entity carries it.
+        # The contexts JSON is a wrapper object: {schema, data:[{schema,data}]}.
+        mismatched = spark.sql(
+            """
+            SELECT COUNT(*) AS n FROM cdp.bronze.web_events
+            WHERE (customer_id IS NULL AND get_json_object(contexts, '$.data[*].data.customer_id') IS NOT NULL)
+               OR (customer_id IS NOT NULL AND get_json_object(contexts, '$.data[*].data.customer_id') IS NULL)
+            """
+        ).collect()[0].n
+        check("customer_id agrees with the source entity", mismatched == 0)
+
+    print("\n7. Time travel")
     snapshots = spark.sql(
         "SELECT snapshot_id, operation FROM cdp.bronze.rees46_events.snapshots ORDER BY committed_at"
     ).collect()
@@ -118,7 +159,7 @@ def main() -> int:
             "replay kept the same row count, which is expected",
         )
 
-    print("\n7. Partition pruning")
+    print("\n8. Partition pruning")
     plan = "\n".join(
         row[0] for row in spark.sql(
             "EXPLAIN EXTENDED SELECT * FROM cdp.bronze.rees46_events WHERE event_date = DATE '2019-10-01'"
@@ -130,7 +171,7 @@ def main() -> int:
         "PushedFilters present" if "PushedFilters" in plan else "no PushedFilters",
     )
 
-    print("\n8. Storage layout")
+    print("\n9. Storage layout")
     metadata = spark.sql(
         "SELECT file_path, file_format FROM cdp.bronze.rees46_events.files LIMIT 5"
     ).collect()

@@ -12,3 +12,6 @@ build/
 logs/
 # Editor/tool backup artefacts
 *.docx.bak
+
+# Generated preview of the design document
+docs/iceberg-design.pdf

@@ -128,6 +128,15 @@ def main() -> int:
     parser.add_argument("--output", type=Path,
                         default=REPO_ROOT / "data" / "demo-events" / "session-1.tsv")
     parser.add_argument("--seed", type=int, default=7)
+    parser.add_argument(
+        "--identity-links",
+        type=Path,
+        default=None,
+        help="A CDC JSONL file to take real customer identities from. When given, "
+             "the generated events carry customer_id and session_id values that "
+             "really exist in identity_links, so the authenticated branch of the "
+             "identity rule can be exercised.",
+    )
     args = parser.parse_args()
 
     random.seed(args.seed)
@@ -136,6 +145,25 @@ def main() -> int:
 
     run_id = f"run-{uuid.uuid4().hex[:12]}"
     personas = ["lina", "minh", "hoa", "quang"]
+
+    # Real identities, when a CDC dump is available.
+    identities: list[dict] = []
+    if args.identity_links and args.identity_links.exists():
+        with args.identity_links.open(encoding="utf-8") as handle:
+            for line in handle:
+                record = json.loads(line)
+                after = (record.get("payload") or {}).get("after")
+                if not after:
+                    continue
+                if after.get("evidence") != "authenticated_login":
+                    continue
+                identities.append({
+                    "customer_id": after["customer_id"],
+                    "anonymous_id": after["anonymous_id"],
+                    "session_id": after["session_id"],
+                })
+    if identities:
+        print(f"Using {len(identities)} real identities from {args.identity_links.name}")
 
     with output.open("w", encoding="utf-8", newline="") as handle:
         for index in range(args.events):
@@ -148,6 +176,16 @@ def main() -> int:
             session_id = str(uuid.uuid4())
             anonymous_id = f"anon-{uuid.uuid4().hex[:16]}"
             customer_id = str(uuid.uuid4()) if index % 7 == 0 else None
+
+            # When real identities are available, some events carry them.
+            # The event must then use the session of the link, otherwise the
+            # proof does not hold and the event stays 'unlinked'.
+            if identities and index % 5 == 0:
+                identity = random.choice(identities)
+                customer_id = identity["customer_id"]
+                anonymous_id = identity["anonymous_id"]
+                session_id = identity["session_id"]
+
             persona = random.choice(personas) if index % 3 == 0 else None
             event_id = str(uuid.uuid4())
             stamp = f"2026-11-19 {10 + index // 3600:02d}:{index // 60 % 60:02d}:{index % 60:02d}"

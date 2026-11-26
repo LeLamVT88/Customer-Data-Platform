@@ -153,10 +153,24 @@ def main() -> int:
             earlier >= 0 and snapshots[-2].snapshot_id != snapshots[-1].snapshot_id,
             f"now={current} before={earlier}",
         )
+        # The row count of an older snapshot may be larger, smaller or the
+        # same. It grows when an earlier snapshot still holds a batch that
+        # was purged later, and it shrinks when an overwrite replaced rows.
+        # The only real requirement is that the older snapshot reads back
+        # without an error, and that a difference is explained by a write
+        # operation between the two snapshots.
+        operations = [
+            row.operation
+            for row in snapshots
+            if row.snapshot_id >= snapshots[-2].snapshot_id
+        ]
+        writes_between = any(
+            op in ("delete", "overwrite", "append") for op in operations
+        )
         check(
             "the earlier snapshot is still readable",
-            earlier == current or earlier < current,
-            "replay kept the same row count, which is expected",
+            earlier >= 0 and (earlier == current or writes_between),
+            f"now={current} before={earlier} operations={operations}",
         )
 
     print("\n8. Partition pruning")

@@ -48,7 +48,12 @@ USING iceberg
 PARTITIONED BY (days(event_date))
 TBLPROPERTIES (
     'format-version' = '2',
-    'write.parquet.compression-codec' = 'zstd'
+    'write.parquet.compression-codec' = 'zstd',
+    -- The whole month lands in a single partition, so the default hash
+    -- distribution would give one task all 42 million rows and write one
+    -- enormous file. The 'none' mode lets the ingestion job spread the rows
+    -- over several tasks, each writing its own file into the same partition.
+    'write.distribution-mode' = 'none'
 );
 
 -- ── Website web events (Snowplow, Kafka topic cdp.web.good) ─────────────────

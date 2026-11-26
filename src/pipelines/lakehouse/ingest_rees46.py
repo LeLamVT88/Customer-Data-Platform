@@ -55,8 +55,16 @@ def file_checksum(path: Path, chunk_size: int = 1 << 20) -> str:
     return digest.hexdigest()
 
 
-def stage_with_duckdb(source: Path, workdir: Path) -> tuple[Path, int]:
+def stage_with_duckdb(
+    source: Path, workdir: Path, buckets: int = 16
+) -> tuple[Path, int]:
     """Convert the CSV into Parquet with DuckDB and report the row count.
+
+    The staged Parquet is split into ``buckets`` directories. The whole month
+    belongs to a single Iceberg partition, so a single staged file would
+    give a single Spark task all 42 million rows and produce one enormous
+    Parquet file. Hashing the user_id spreads the rows over the buckets
+    without changing the order of the data.
 
     Returns the staging directory and the number of rows written.
     """
@@ -81,11 +89,17 @@ def stage_with_duckdb(source: Path, workdir: Path) -> tuple[Path, int]:
             raise ValueError(f"Unexpected schema: {columns}; expected: {REES46_COLUMNS}")
 
         db.execute(
-            "COPY (SELECT * FROM source) TO "
+            "COPY (SELECT *, hash(user_id) % "
+            f"{buckets} AS cdp_bucket FROM source) TO "
             f"'{str(staging / 'rees46').replace(chr(92), '/')}' "
-            "(FORMAT PARQUET, COMPRESSION ZSTD)"
+            "(FORMAT PARQUET, COMPRESSION ZSTD, PARTITION_BY (cdp_bucket))"
         )
-        rows = db.execute("SELECT COUNT(*) FROM source").fetchone()[0]
+        # Counting the staged Parquet is much cheaper than reading the CSV
+        # a second time.
+        rows = db.execute(
+            "SELECT COUNT(*) FROM read_parquet("
+            f"'{str(staging / 'rees46').replace(chr(92), '/')}/**/*.parquet')"
+        ).fetchone()[0]
     finally:
         db.close()
 
@@ -98,6 +112,20 @@ def main() -> int:
     parser.add_argument("--batch-id", default=None)
     parser.add_argument("--table", default=DEFAULT_TABLE)
     parser.add_argument("--keep-staging", action="store_true")
+    parser.add_argument(
+        "--buckets",
+        type=int,
+        default=16,
+        help="How many staging buckets to spread the CSV over. The whole "
+        "month belongs to one Iceberg partition, so a single staging file "
+        "would produce a single enormous Parquet file.",
+    )
+    parser.add_argument(
+        "--output-parts",
+        type=int,
+        default=16,
+        help="How many Parquet files to write into the partition.",
+    )
     args = parser.parse_args()
 
     source = args.source.expanduser().resolve(strict=True)
@@ -113,15 +141,29 @@ def main() -> int:
     workdir = Path(tempfile.mkdtemp(prefix="cdp-rees46-"))
     try:
         print("Staging the CSV to Parquet with DuckDB ...")
-        staging, expected_rows = stage_with_duckdb(source, workdir)
+        staging, expected_rows = stage_with_duckdb(source, workdir, args.buckets)
         print(f"Staged rows: {expected_rows:,}")
 
-        spark = build_session("ingest-rees46")
+        spark = build_session(
+            "ingest-rees46",
+            extra={
+                # 42 million rows do not fit in the default 1 GB driver
+                # heap when they are repartitioned and written.
+                "spark.driver.memory": "6g",
+                "spark.driver.maxResultSize": "2g",
+                # The staged Parquet is read once; a bigger shuffle is
+                # pointless because the data is already bucketed.
+                "spark.sql.shuffle.partitions": str(args.output_parts),
+            },
+        )
         from pyspark.sql import functions as F
         from pyspark.sql.types import DateType, StringType, TimestampType
 
         raw = (
             spark.read.parquet(str(staging))
+            # cdp_bucket only existed to spread the staged files; it is not
+            # part of the Bronze schema.
+            .drop("cdp_bucket")
             .withColumn("source_file", F.lit(source.as_posix()))
             .withColumn("source_file_checksum", F.lit(checksum))
             .withColumn("source_system", F.lit("rees46"))
@@ -145,7 +187,8 @@ def main() -> int:
             print(f"Rows without a usable event_date: {null_dates:,}")
 
         written = (
-            raw.writeTo(args.table)
+            raw.repartition(args.output_parts)
+            .writeTo(args.table)
             .overwrite(F.col("batch_id") == F.lit(batch_id))
         )
         del written

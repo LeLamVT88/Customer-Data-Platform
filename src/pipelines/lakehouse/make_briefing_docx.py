@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -18,6 +19,7 @@ from lakehouse.briefing_content import (  # noqa: E402
     TODO,
     VERIFIED,
 )
+from lakehouse.briefing_why import WHY_CLOSING, WHY_OPENING, WHY_TABLE  # noqa: E402
 from lakehouse.make_design_docx import Builder, add_page_footer  # noqa: E402
 
 from docx import Document  # noqa: E402
@@ -47,7 +49,16 @@ def render(b: Builder) -> None:
         "kiến trúc tách metadata với nơi lưu dữ liệu, đúng như thiết kế ban đầu.",
     )
 
-    b.heading("2. Kiến trúc sau khi đưa lên S3", 1)
+    b.heading("2. Vì sao dự án này chọn Iceberg", 1)
+    b.para(WHY_OPENING)
+    b.table(
+        ["Yêu cầu của dự án", "Tính năng Iceberg", "Cách đáp ứng"],
+        WHY_TABLE,
+        widths=[5.2, 3.6, 7.4],
+    )
+    b.para(WHY_CLOSING)
+
+    b.heading("3. Kiến trúc sau khi đưa lên S3", 1)
     b.para(
         "Iceberg tách thành hai phần độc lập. Phần này giải thích vì sao việc "
         "chuyển từ MinIO sang S3 thật không phải viết lại bảng nào."
@@ -64,7 +75,7 @@ def render(b: Builder) -> None:
         "đúng một partition, không phải toàn bộ 31.",
     )
 
-    b.heading("3. Bốn bảng Bronze và trạng thái dữ liệu", 1)
+    b.heading("4. Bốn bảng Bronze và trạng thái dữ liệu", 1)
     b.table(
         ["Bảng", "Nguồn", "Số dòng", "Partition", "Trạng thái"],
         SOURCES,
@@ -72,22 +83,22 @@ def render(b: Builder) -> None:
     )
     b.para(
         "Bảng web_events và business_cdc mới chỉ có dữ liệu mẫu vì hạ tầng nguồn "
-        "chưa chạy. Phần 7 nói rõ cần gì để nạp thật.",
+        "chưa chạy. Phần 8 nói rõ cần gì để nạp thật.",
     )
 
-    b.heading("4. Năm quyết định kỹ thuật và lý do", 1)
+    b.heading("5. Năm quyết định kỹ thuật và lý do", 1)
     b.para(
         "Mỗi quyết định dưới đây đều có một vấn đề đằng sau nó, một lựa chọn và "
         "một lý do cho lựa chọn đó. Đây là phần thầy có thể hỏi sâu nhất.",
     )
     for index, item in enumerate(DECISIONS, start=1):
-        b.heading(f"4.{index}. {item['title']}", 3)
+        b.heading(f"5.{index}. {item['title']}", 3)
         b.rich([("Vấn đề. ", {"bold": True}), (item["problem"], {})])
         b.rich([("Quyết định. ", {"bold": True}), (item["decision"], {})])
         b.rich([("Lý do. ", {"bold": True}), (item["why"], {})])
         b.rich([("Bằng chứng. ", {"bold": True}), (item["proof"], {})])
 
-    b.heading("5. Những lỗi đã gặp và bài học", 1)
+    b.heading("6. Những lỗi đã gặp và bài học", 1)
     b.para(
         "Đây là phần cho thấy quá trình làm việc thật. Đáng chú ý: phần lớn lỗi "
         "không báo lỗi mà sai ngầm, nên phải có kiểm tra chủ động.",
@@ -98,14 +109,14 @@ def render(b: Builder) -> None:
         widths=[4.4, 5.4, 6.4],
     )
 
-    b.heading("6. Đã kiểm chứng được những gì", 1)
+    b.heading("7. Đã kiểm chứng được những gì", 1)
     b.para(
         "Bộ kiểm chứng chạy 34 điều kiện trên dữ liệu 42,4 triệu dòng đang nằm "
         "trên S3: 34 đạt, 0 không đạt.",
     )
     b.bullets(VERIFIED)
 
-    b.heading("7. Phần chưa làm và cần gì để làm", 1)
+    b.heading("8. Phần chưa làm và cần gì để làm", 1)
     b.table(
         ["Hạng mục", "Trạng thái", "Cần có", "Rào cảc hiện tại"],
         TODO,
@@ -117,7 +128,7 @@ def render(b: Builder) -> None:
         "nhiều hơn Bronze, kèm phần partition rewrite cần được xem lại.",
     )
 
-    b.heading("8. Lịch sử thay đổi trong mã nguồn", 1)
+    b.heading("9. Lịch sử thay đổi trong mã nguồn", 1)
     b.table(
         ["Commit", "Nội dung", "Kích thước"],
         COMMITS,
@@ -129,7 +140,7 @@ def render(b: Builder) -> None:
         "lớn nên có thể kiểm tra lại độc lập.",
     )
 
-    b.heading("9. Cách tái lập kết quả", 1)
+    b.heading("10. Cách tái lập kết quả", 1)
     b.para(
         "Kết quả trong báo cáo này được tạo ra bằng các lệnh sau. Chúng đều "
         "chạy trên chính bucket S3 đang dùng.",
@@ -168,7 +179,15 @@ def build(output: Path) -> Path:
     render(b)
 
     output.parent.mkdir(parents=True, exist_ok=True)
-    doc.save(str(output))
+    # A viewer may hold the .docx open on Windows, which blocks the write.
+    # The document is written under a new name and the move is best effort,
+    # so a locked file never breaks the build.
+    staging = output.with_name(output.stem + '.new' + output.suffix)
+    doc.save(str(staging))
+    try:
+        os.replace(staging, output)
+    except OSError:
+        print(f"[briefing] {output.name} is open elsewhere; wrote {staging.name} instead")
     return output
 
 

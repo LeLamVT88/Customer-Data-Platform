@@ -20,7 +20,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from lakehouse.session import build_session  # noqa: E402
+from lakehouse.session import build_session, load_properties  # noqa: E402
 
 PASSED: list[str] = []
 FAILED: list[str] = []
@@ -175,9 +175,15 @@ def main() -> int:
     metadata = spark.sql(
         "SELECT file_path, file_format FROM cdp.bronze.rees46_events.files LIMIT 5"
     ).collect()
+    # The warehouse path comes from the configuration, because the same code
+    # runs against the local MinIO bucket and against a real S3 bucket.
+    warehouse = load_properties().get(
+        "spark.sql.catalog.cdp.warehouse", "s3://cdp/warehouse"
+    )
     check(
-        "data files are parquet under s3://cdp/warehouse",
-        all(row.file_path.startswith("s3://cdp/warehouse") for row in metadata),
+        f"data files are parquet under {warehouse}",
+        all(row.file_path.startswith(warehouse) for row in metadata)
+        and all(row.file_format == "PARQUET" for row in metadata),
         f"{len(metadata)} file(s)",
     )
 

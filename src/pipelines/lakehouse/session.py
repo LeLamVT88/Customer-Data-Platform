@@ -13,7 +13,10 @@ classpath explicitly:
 
 from __future__ import annotations
 
+import os
+import re
 import shutil
+import sys
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -27,10 +30,37 @@ JARS_DIR = REPO_ROOT / "tools" / "jars"
 #: Catalog name used in SQL, e.g. ``cdp.bronze.rees46_events``.
 CATALOG = "cdp"
 
+#: Environment variable that selects an alternative properties file. The S3
+#: build uses it to switch from the local MinIO config to the AWS one.
+SPARK_CONF_ENV = "CDP_SPARK_CONF"
+
+#: ``${env:NAME}`` placeholders are resolved against the process environment.
+#: Spark itself does not expand them when a value is set through
+#: ``SparkSession.builder.config``, so the expansion happens here.
+_ENV_PLACEHOLDER = re.compile(r"\$\{env:([A-Za-z_][A-Za-z0-9_]*)\}")
+
+
+def default_conf_path() -> Path:
+    """Return the properties file the session should use.
+
+    ``CDP_SPARK_CONF`` wins over the default so a single script can run
+    against the local MinIO stack or against AWS S3 without code changes.
+    """
+    override = os.environ.get(SPARK_CONF_ENV)
+    if override:
+        return Path(override).expanduser().resolve()
+    return SPARK_CONF_PATH
+
 
 def load_properties(path: Path | None = None) -> dict[str, str]:
-    """Parse a Spark properties file into a plain dict."""
-    conf_path = path or SPARK_CONF_PATH
+    """Parse a Spark properties file into a plain dict.
+
+    ``${env:NAME}`` placeholders are replaced with the value of the
+    environment variable ``NAME``. A placeholder whose variable is not set is
+    dropped together with its property, so a missing credential fails loudly
+    at the first S3 call instead of silently authenticating as anonymous.
+    """
+    conf_path = path or default_conf_path()
     if not conf_path.exists():
         raise FileNotFoundError(f"Spark properties file not found: {conf_path}")
 
@@ -43,7 +73,23 @@ def load_properties(path: Path | None = None) -> dict[str, str]:
         if not value:
             key, _, value = line.partition("=")
         properties[key.strip()] = value.strip()
-    return properties
+
+    resolved: dict[str, str] = {}
+    for key, value in properties.items():
+        match = _ENV_PLACEHOLDER.fullmatch(value)
+        if match:
+            name = match.group(1)
+            actual = os.environ.get(name)
+            if not actual:
+                print(
+                    f"[session] skipping {key}: environment variable {name} is not set",
+                    file=sys.stderr,
+                )
+                continue
+            resolved[key] = actual
+            continue
+        resolved[key] = value
+    return resolved
 
 
 def install_jars() -> list[str]:

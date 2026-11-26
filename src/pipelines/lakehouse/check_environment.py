@@ -55,7 +55,18 @@ def main() -> int:
         print(f"Rows before   : {before}")
 
     spark.sql("DROP TABLE cdp.bronze.smoke_check").collect()
-    spark.sql("DROP NAMESPACE cdp.bronze").collect()
+    # The namespace is shared with the real lakehouse tables, so it must only
+    # be dropped when it is empty. Dropping a namespace that still holds
+    # tables fails with NamespaceNotEmptyException.
+    remaining = [
+        row.tableName
+        for row in spark.sql("SHOW TABLES IN cdp.bronze").collect()
+    ]
+    if remaining:
+        print(f"Namespace cdp.bronze still holds {remaining}, keeping it")
+    else:
+        spark.sql("DROP NAMESPACE cdp.bronze").collect()
+        print("Namespace cdp.bronze dropped")
     print("OK: catalog + storage + Iceberg write/read all work")
     return 0
 

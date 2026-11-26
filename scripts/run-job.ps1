@@ -40,6 +40,11 @@ $env:SPARK_LOCAL_IP = '127.0.0.1'
 $env:PYSPARK_PYTHON = $Python
 $env:PYSPARK_DRIVER_PYTHON = $Python
 
+# This is the switch that keeps the job on the local MinIO stack. It is set
+# explicitly, because a leftover CDP_SPARK_CONF in the shell would silently
+# send the local run to S3.
+$env:CDP_SPARK_CONF = Join-Path $RepoRoot 'config\spark\lakehouse.conf'
+
 # Spark logs to stderr; with $ErrorActionPreference = 'Stop' PowerShell would
 # treat every log line as a terminating error. Relax it just around the call.
 $ErrorActionPreference = 'Continue'

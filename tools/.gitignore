@@ -1,7 +1,11 @@
-# Downloaded binaries are not tracked; see docs/lakehouse-deployment.md
-# for the download commands.
-bin/
-jars/
-hadoop/bin/*.exe
-hadoop/bin/*.dll
-hadoop/bin/*.cmd
+# The Iceberg and PostgreSQL jars are tracked so that a teammate can clone
+# the repository and run the pipeline without downloading anything first.
+# See docs/setup-teammate.md for the download commands if they ever need
+# to be refreshed.
+#
+# The winutils binaries for Windows are tracked for the same reason.
+#
+# The MinIO server and client binaries are still not tracked: they are only
+# needed by the native stack, and the Docker stack in
+# config/docker/compose.lakehouse.yml replaces them.
+/bin/

@@ -15,3 +15,8 @@ logs/
 
 # Generated preview of the design document
 docs/iceberg-design.pdf
+
+# Local working copies of the generated reports; they are produced by the
+# make_*_docx.py scripts and are not published to the repository.
+docs/briefing-cho-giang-vien.docx
+docs/iceberg-design.docx

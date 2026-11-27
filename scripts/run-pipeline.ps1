@@ -35,7 +35,8 @@ $ErrorActionPreference = 'Stop'
 
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $Pipeline = Join-Path $RepoRoot 'src\pipelines\lakehouse'
-$Python = Join-Path $RepoRoot '.venv\Scripts\python.exe'
+. (Join-Path $PSScriptRoot 'lakehouse-env.ps1')
+$Python = Get-CdpPython -RepoRoot $RepoRoot
 
 function Write-Step($Message) { Write-Host "==> $Message" -ForegroundColor Cyan }
 function Write-Ok($Message) { Write-Host "    OK  $Message" -ForegroundColor Green }

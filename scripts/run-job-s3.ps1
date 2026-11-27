@@ -32,15 +32,15 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $RepoRoot = Split-Path -Parent $PSScriptRoot
-$Python = Join-Path $RepoRoot '.venv\Scripts\python.exe'
-$Jdk17 = 'C:\Program Files\Java\jdk-17'
-$HadoopHome = Join-Path $RepoRoot 'tools\hadoop'
+. (Join-Path $PSScriptRoot 'lakehouse-env.ps1')
+
+$Python = Get-CdpPython -RepoRoot $RepoRoot
+$Jdk17 = Get-CdpJdk17 -RepoRoot $RepoRoot
+$HadoopHome = Get-CdpHadoopHome -RepoRoot $RepoRoot
 $AwsProfile = 'teamate'
 $AwsRegion = 'ap-southeast-2'
 
-if (-not (Test-Path $Python)) { throw "Virtual environment not found: $Python" }
 if (-not (Test-Path $Script)) { throw "Script not found: $Script" }
-if (-not (Test-Path $Jdk17)) { throw "JDK 17 not found: $Jdk17" }
 
 # ── Credentials ──────────────────────────────────────────────────────────────
 # aws configure export-credentials prints `export KEY=value` lines. They are
@@ -63,8 +63,12 @@ $env:AWS_DEFAULT_REGION = $AwsRegion
 
 # ── Spark environment ────────────────────────────────────────────────────────
 $env:JAVA_HOME = $Jdk17
-$env:HADOOP_HOME = $HadoopHome
-$env:PATH = "$Jdk17\bin;$HadoopHome\bin;$env:PATH"
+if ($HadoopHome) {
+    $env:HADOOP_HOME = $HadoopHome
+    $env:PATH = "$Jdk17\bin;$HadoopHome\bin;$env:PATH"
+} else {
+    $env:PATH = "$Jdk17\bin;$env:PATH"
+}
 $env:SPARK_LOCAL_IP = '127.0.0.1'
 $env:PYSPARK_PYTHON = $Python
 $env:PYSPARK_DRIVER_PYTHON = $Python

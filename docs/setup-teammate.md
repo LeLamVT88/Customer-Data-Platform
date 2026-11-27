@@ -17,13 +17,20 @@ trong Docker.
 | Docker Desktop | ✅ | Bật WSL 2 backend nếu trên Windows |
 | JDK 17 | ✅ | Spark 3.5 không chạy được với JDK 21 |
 | Python 3.10+ | ✅ | Cho PySpark |
-| `tools/hadoop/bin/winutils.exe` | ✅ | Chỉ cần trên Windows |
+| PowerShell 7+ | ✅ | Chỉ cần trên Windows |
 
-Chưa có JDK 17 hoặc winutils thì xem phần [7. Xử lý sự cố](#7-xử-lý-sự-cố).
+> `tools/jars/` và `tools/hadoop/` đã có trong repository, nên clone về là
+> chạy được, không phải tải thêm gì. JDK 17 được tìm tự động, kể cả khi
+> bạn cài ở m��t chỗ khác. Nếu script không tìm thấy, đặt biến môi
+> trường `CDP_JDK17` trỏ về thư mục JDK 17.
+
+Chưa có JDK 17 thì xem phần [7. Xử lý sự cố](#7-xử-lý-sự-cố).
 
 ---
 
 ## 2. Cài đặt lần đầu
+
+**Windows (PowerShell):**
 
 ```sh
 git clone https://github.com/LeLamVT88/Customer-Data-Platform.git
@@ -31,6 +38,16 @@ cd Customer-Data-Platform
 
 python -m venv .venv
 .venv\Scripts\pip install -r src\pipelines\requirements.txt
+```
+
+**Linux hoặc macOS:**
+
+```sh
+git clone https://github.com/LeLamVT88/Customer-Data-Platform.git
+cd Customer-Data-Platform
+
+python3 -m venv .venv
+.venv/bin/pip install -r src/pipelines/requirements.txt
 ```
 
 `tools/jars/` đã chứa sẵn Iceberg Spark runtime, Iceberg AWS bundle và JDBC
@@ -44,6 +61,12 @@ Một lệnh là xong:
 
 ```powershell
 .\scripts\run-pipeline.ps1 -Docker
+```
+
+Trên Linux hoặc macOS dùng `pwsh` thay vì `powershell`:
+
+```sh
+pwsh ./scripts/run-pipeline.ps1 -Docker
 ```
 
 Lệnh này:
@@ -130,18 +153,25 @@ Stack native (`scripts/lakehouse.ps1`) vẫn dùng MinIO ở cổng 9000 và con
 **`Docker is installed but not running`**
 Mở Docker Desktop và đợi đến khi biểu tượng báo đã sẵn sàng.
 
+**`JDK 17 not found`**
+Cài JDK 17, hoặc trỏ script về JDK của bạn:
+
+```powershell
+$env:CDP_JDK17 = 'C:\Program Files\Java\jdk-17'
+```
+
+Script tự tìm theo thứ tự: `CDP_JDK17`, `JAVA_HOME`, `JDK17_HOME`, JDK
+đang nằm trên `PATH`, rồi các thư mục cài đặt thông dụng. Chỉ JDK bản 17
+mới được chấp nhận, vì Spark 3.5 lỗi với JDK mới hơn.
+
 **`Hadoop home directory C:\hadoop does not exist`**
-Thiếu `HADOOP_HOME`. Script runner đã tự trỏ về `tools/hadoop`, nhưng nếu
-chạy Python trực tiếp thì cần:
+Chỉ xảy ra khi chạy Python trực tiếp thay vì qua script. Script runner đã
+tự trỏ `HADOOP_HOME` về `tools/hadoop`. Nếu cần chạy tay:
 
 ```powershell
 $env:HADOOP_HOME = "$PWD\tools\hadoop"
 $env:PATH = "$env:JAVA_HOME\bin;$env:HADOOP_HOME\bin;$env:PATH"
 ```
-
-**`JDK 17 not found`**
-Cài JDK 17 hoặc sửa biến `$Jdk17` trong `scripts/run-job-docker.ps1` trỏ về
-đường dẫn JDK của bạn.
 
 **`The access key ID you provided does not exist`**
 Kiểm tra `AWS_ACCESS_KEY_ID` và `AWS_SECRET_ACCESS_KEY` trong

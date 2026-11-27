@@ -45,7 +45,9 @@ services:
     volumes:
       - storage-data:/data
     healthcheck:
-      test: [CMD-SHELL, "curl -sf http://127.0.0.1:8333/ >/dev/null || exit 1"]
+      # The root path answers 403 because SeaweedFS refuses an anonymous
+      # listing. The status endpoint is the one that reports readiness.
+      test: [CMD-SHELL, "curl -sf http://127.0.0.1:8333/status >/dev/null || exit 1"]
       interval: 5s
       timeout: 10s
       retries: 30

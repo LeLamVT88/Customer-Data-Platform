@@ -14,15 +14,21 @@
     The scripts use the sample data in data/ so the run works without the
     source stack. Pass -UseKafka to read the real topics instead.
 
+    Pass -Docker to run against the container stack instead of the native one.
+    That stack only needs Docker Desktop, so a teammate without PostgreSQL
+    and MinIO installed can still reproduce the run with one command.
+
 .EXAMPLE
     .\scripts\run-pipeline.ps1
     .\scripts\run-pipeline.ps1 -Rebuild
+    .\scripts\run-pipeline.ps1 -Docker
 #>
 
 [CmdletBinding()]
 param(
     [switch]$Rebuild,
-    [switch]$UseKafka
+    [switch]$UseKafka,
+    [switch]$Docker
 )
 
 $ErrorActionPreference = 'Stop'
@@ -38,7 +44,11 @@ function Write-Fail($Message) { Write-Host "    FAIL  $Message" -ForegroundColor
 function Invoke-Job([string]$Script, [string[]]$JobArgs) {
     Write-Host ""
     Write-Step "python $Script $($JobArgs -join ' ')"
-    & .\scripts\run-job.ps1 $Script @JobArgs
+    if ($Docker) {
+        & .\scripts\run-job-docker.ps1 $Script @JobArgs
+    } else {
+        & .\scripts\run-job.ps1 $Script @JobArgs
+    }
     if ($LASTEXITCODE -ne 0) {
         Write-Fail "$Script failed with exit code $LASTEXITCODE"
         exit $LASTEXITCODE
@@ -50,6 +60,16 @@ try {
     Write-Step "Lakehouse pipeline"
     Write-Host "    repo     : $RepoRoot"
     Write-Host "    mode     : $(if ($UseKafka) { 'kafka' } else { 'sample files' })"
+    Write-Host "    stack    : $(if ($Docker) { 'docker' } else { 'native' })"
+
+    if ($Docker) {
+        # The catalog and the storage have to be up before the DDL runs.
+        & .\scripts\lakehouse-docker.ps1 start
+        if ($LASTEXITCODE -ne 0) {
+            Write-Fail 'The Docker stack did not start'
+            exit 1
+        }
+    }
 
     # ── 0. DDL ───────────────────────────────────────────────────────────────
     if ($Rebuild) {

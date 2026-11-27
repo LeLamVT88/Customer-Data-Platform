@@ -1,0 +1,54 @@
+name: cdp-lakehouse
+services:
+  # The Iceberg JDBC catalog. It holds only metadata: schemas, partitions,
+  # snapshots and manifests. The data itself lives in the object storage.
+  catalog:
+    image: postgres:16.10-bookworm
+    container_name: cdp-iceberg-catalog
+    environment:
+      POSTGRES_DB: iceberg
+      POSTGRES_USER: cdp
+      POSTGRES_PASSWORD: cdp-local-catalog
+    ports:
+      - "127.0.0.1:15434:5432"
+    volumes:
+      - catalog-data:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U cdp -d iceberg"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+
+  # The S3-compatible object storage that holds the Parquet data files.
+  #
+  # SeaweedFS is used instead of MinIO because the MinIO server image is no
+  # longer published on Docker Hub. SeaweedFS speaks the same S3 API, so the
+  # Iceberg S3FileIO driver and every job stay unchanged.
+  #
+  # The bucket is created by the first write, so no init container is needed.
+  storage:
+    image: chrislusf/seaweedfs:4.17
+    container_name: cdp-lakehouse-storage
+    command:
+      - server
+      - -dir=/data
+      - -s3
+      - -s3.port=8333
+      - -volume.max=0
+    environment:
+      # SeaweedFS serves only the credential pair it knows about. These two
+      # variables define that single access key.
+      AWS_ACCESS_KEY_ID: cdp-local
+      AWS_SECRET_ACCESS_KEY: cdp-local-storage
+    ports:
+      - "127.0.0.1:8333:8333"
+    volumes:
+      - storage-data:/data
+    healthcheck:
+      test: [CMD-SHELL, "curl -sf http://127.0.0.1:8333/ >/dev/null || exit 1"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+volumes:
+  catalog-data:
+  storage-data:

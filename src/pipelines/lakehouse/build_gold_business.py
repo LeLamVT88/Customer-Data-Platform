@@ -64,6 +64,7 @@ def main() -> int:
         .filter(F.col("order_id").isNotNull())
     )
 
+    status = F.lower("status")
     transaction = orders.select(
         F.col("order_id"),
         F.col("customer_id"),
@@ -77,9 +78,9 @@ def main() -> int:
         F.col("refunded_at"),
         F.to_date(F.col("created_at")).alias("created_date"),
         # The status comes from the business database, never from an event.
-        (F.col("status") == F.lit("paid")).alias("is_paid"),
-        F.col("status").isin(F.lit("cancelled"), F.lit("canceled")).alias("is_cancelled"),
-        (F.col("status") == F.lit("refunded")).alias("is_refunded"),
+        (status == "paid").alias("is_paid"),
+        status.isin("cancelled", "canceled").alias("is_cancelled"),
+        (status == "refunded").alias("is_refunded"),
         F.col("source_system"),
         F.col("ingestion_time"),
         F.lit(batch_id).alias("batch_id"),

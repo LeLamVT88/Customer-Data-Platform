@@ -3,9 +3,47 @@
 Hướng dẫn dựng và vận hành Lakehouse chung cho REES46 + Website nguồn theo
 [contract](lakehouse-contract.md).
 
-> **Trạng thái:** stack đã dựng và kiểm chứng trên máy Windows local.
-> 23/23 kiểm tra trong `verify_lakehouse.py` đạt. Còn thiếu: job Kafka/CDC
-> (cần stack nguồn), tầng Silver và Gold.
+## REES46 local
+
+Chạy từ thư mục gốc trên macOS/Linux với Python 3.11, JDK 17 và CSV
+`data/REES46/2019-Oct.csv`. Cấu hình filesystem lưu cả file dữ liệu và metadata
+Iceberg trong `data/lakehouse/warehouse`. Các lệnh này dùng warehouse riêng
+cho REES46 và chạy được khi Docker hoặc AWS chưa sẵn sàng.
+
+```sh
+python3.11 -m venv .venv
+.venv/bin/python -m pip install -r src/pipelines/requirements.txt
+# Đặt JAVA_HOME trỏ tới JDK 17 của máy.
+export PYSPARK_PYTHON="$PWD/.venv/bin/python" SPARK_LOCAL_IP=127.0.0.1
+export CDP_SPARK_CONF="$PWD/config/spark/lakehouse-filesystem.conf"
+export CDP_LOCAL_WAREHOUSE="$PWD/data/lakehouse/warehouse"
+export PYSPARK_SUBMIT_ARGS='--driver-memory 6g pyspark-shell'
+
+job=src/pipelines/lakehouse
+batch=rees46-2019-10-v1
+.venv/bin/python "$job/apply_ddl.py" --file 01_bronze.sql
+.venv/bin/python "$job/apply_ddl.py" --file 02_silver.sql
+.venv/bin/python "$job/apply_ddl.py" --file 05_gold_rees46.sql
+.venv/bin/python "$job/ingest_rees46.py" --source data/REES46/2019-Oct.csv --batch-id "$batch"
+.venv/bin/python "$job/build_silver_rees46.py" --batch-id "$batch"
+.venv/bin/python "$job/verify_rees46_silver.py" --batch-id "$batch"
+.venv/bin/python "$job/build_gold_rees46.py" --batch-id "$batch" --expected-month 2019-10 \
+  --csv data/reports/rees46-gold-daily-2019-10.csv
+
+# Matplotlib chỉ cần cho bước tạo biểu đồ.
+.venv/bin/python -m pip install matplotlib
+.venv/bin/python "$job/plot_rees46_daily_activity.py" \
+  data/reports/rees46-gold-daily-2019-10.csv data/reports/rees46-gold-daily-2019-10.png
+```
+
+Gold công bố một batch Silver tại một thời điểm. Job lưu snapshot Silver và
+batch nguồn trong từng dòng, rồi đọc lại Gold để đối chiếu các chỉ số theo
+ngày. Với tháng 10/2019, cần đủ 31 ngày UTC và tổng 42.448.764 sự kiện.
+`--verify-only` đối soát bảng đã ghi. Dùng `--silver-snapshot-id` khi cần tái
+hiện đúng dữ liệu của lần công bố trước.
+
+Sau khi nghiệm thu local, dùng [bước Silver trên S3](#chạy-silver-cho-rees46-đã-có-bronze-trên-aws-s3)
+và [bước Gold trên S3](#chạy-gold-rees46-trên-aws-s3).
 
 ---
 
@@ -402,12 +440,42 @@ cdc = cdc.withColumn(
 )
 ```
 
-**Tombstone:** khi `after_image` là NULL → đó là delete. Phải giữ bản ghi với
-`op='d'`, **không** xoá vật lý.
+**Delete và tombstone:** Bronze giữ riêng bản ghi delete (`op='d'`) và
+tombstone Kafka (`op='t'`). Silver dùng bản ghi delete để cập nhật trạng thái.
 
 ---
 
 ## Bước 11 — Tầng Silver
+
+### Chạy Silver cho REES46 đã có Bronze trên AWS S3
+
+Dùng catalog `iceberg_s3` đang quản lý bảng Bronze và một AWS profile có quyền
+đọc Bronze, ghi Silver. Wrapper PowerShell dưới đây dùng profile `teamate`.
+Tạo bảng Silver, lấy `snapshot_id` của Bronze và kiểm tra `batch_id` trước khi chạy.
+Batch đầy đủ tháng 10/2019 có 42.448.764 dòng trong 31 ngày UTC.
+
+```powershell
+$env:PYSPARK_SUBMIT_ARGS = '--driver-memory 6g pyspark-shell'
+.\scripts\run-job-s3.ps1 src\pipelines\lakehouse\apply_ddl.py --file 02_silver.sql
+.\scripts\run-job-s3.ps1 src\pipelines\lakehouse\query.py "SELECT snapshot_id FROM cdp.bronze.rees46_events.refs WHERE name = 'main'"
+.\scripts\run-job-s3.ps1 src\pipelines\lakehouse\batch_report.py --table cdp.bronze.rees46_events
+
+$SnapshotId = Read-Host 'Bronze snapshot ID'
+$BatchId = Read-Host 'REES46 batch ID'
+.\scripts\run-job-s3.ps1 src\pipelines\lakehouse\build_silver_rees46.py --bronze-snapshot-id $SnapshotId --batch-id $BatchId
+.\scripts\run-job-s3.ps1 src\pipelines\lakehouse\verify_rees46_silver.py --bronze-snapshot-id $SnapshotId --batch-id $BatchId
+```
+
+Trên macOS/Linux, dùng Python trong môi trường Spark của dự án và đặt
+`CDP_SPARK_CONF="$PWD/config/spark/lakehouse-s3.conf"` cùng AWS profile hợp lệ.
+Lượt kiểm thử đủ tháng dùng Spark driver 6 GB, cấu hình qua
+`PYSPARK_SUBMIT_ARGS="--driver-memory 6g pyspark-shell"`.
+
+Job ghi Silver và quarantine bằng hai commit Iceberg. Khi cần chạy lại, dùng
+cùng snapshot ID và batch ID, rồi xác nhận bộ kiểm tra đạt. Báo cáo in số dòng
+từng tầng, khoảng ngày UTC, số sự kiện từng loại và số cờ thiếu session.
+
+### Quy tắc chuẩn hoá dùng chung
 
 Áp dụng quy tắc chuẩn hoá (contract §5.1) và tách quarantine:
 
@@ -437,20 +505,56 @@ def assert_quality(silver, quarantine, source, expected_rows):
 
 ## Bước 12 — Tầng Gold
 
-Xây `gold.user_behavior`, `gold.session_funnel`, `gold.transaction`,
-`gold.customer_360` theo contract §7.
+### Chạy Gold REES46 trên AWS S3
 
-Ràng buộc phải kiểm bằng test, không chỉ bằng code:
+Sau khi Silver được đối soát, lấy snapshot Silver từ catalog `iceberg_s3`
+và dùng lại batch đã chọn ở bước 11. Nếu triển khai bucket mới, cấu hình
+warehouse S3 và catalog đích, rồi chạy Bronze từ CSV trước bước 11.
 
-```python
-# gold.transaction KHÔNG được chứa doanh thu suy từ purchase_observed
-assert gold_transaction.join(
-    gold_user_behavior.filter(F.col("purchase_observed") > 0), "customer_id"
-).count() == 0
-
-# gold.customer_360 chỉ có customer_id từ nguồn web
-assert gold_customer_360.filter(F.col("identity_source") != "postgres_business").count() == 0
+```powershell
+.\scripts\run-job-s3.ps1 src\pipelines\lakehouse\apply_ddl.py --file 05_gold_rees46.sql
+.\scripts\run-job-s3.ps1 src\pipelines\lakehouse\query.py "SELECT snapshot_id FROM cdp.silver.rees46_events.refs WHERE name = 'main'"
+$SilverSnapshotId = Read-Host 'Silver snapshot ID'
+.\scripts\run-job-s3.ps1 src\pipelines\lakehouse\build_gold_rees46.py --batch-id $BatchId --silver-snapshot-id $SilverSnapshotId --expected-month 2019-10 --csv data/reports/rees46-gold-daily-2019-10-s3.csv
 ```
+
+Lưu snapshot Bronze, snapshot Silver, batch ID và kết quả đối soát của lần
+chạy S3. Nghiệm thu theo ngày và theo loại sự kiện như lần chạy local.
+
+### Gold website demo
+
+Kịch bản tạo một khách đăng nhập và một đơn thanh toán mô phỏng qua API.
+Snowplow gửi hành vi vào Kafka. Debezium gửi trạng thái đơn và bằng chứng
+đăng nhập vào các topic CDC. Dùng một warehouse local riêng cho kịch bản.
+
+```sh
+# Dùng cùng môi trường JDK 17 và PySpark của mục REES46 local.
+.venv/bin/python -m pip install -r src/demo/requirements.txt
+.venv/bin/python -m src.demo.sources.runtime up
+.venv/bin/python -m src.demo.sources.generate --users 2 --seed 42
+
+export CDP_SPARK_CONF="$PWD/config/spark/lakehouse-filesystem.conf"
+export CDP_LOCAL_WAREHOUSE="$PWD/data/lakehouse/demo-warehouse"
+job=src/pipelines/lakehouse
+for ddl in 01_bronze.sql 02_silver.sql 03_silver_cdc.sql 04_gold.sql; do
+  .venv/bin/python "$job/apply_ddl.py" --file "$ddl"
+done
+.venv/bin/python "$job/ingest_web_events.py" --mode kafka --batch-id web-business-demo
+.venv/bin/python "$job/ingest_business_cdc.py" --mode kafka --batch-id cdc-business-demo
+.venv/bin/python "$job/build_silver_cdc.py"
+.venv/bin/python "$job/build_silver_web_events.py"
+.venv/bin/python "$job/build_gold_behavior.py"
+.venv/bin/python "$job/build_gold_business.py"
+# Thay đường dẫn bằng manifest mà generator vừa in.
+journey='data/source-runs/RUN_ID/ground-truth.json'
+.venv/bin/python "$job/verify_demo_gold.py" "$journey"
+```
+
+Spark tải connector Kafka từ Maven ở lần chạy đầu. Hai job Kafka đọc các
+bản ghi còn trong retention và thay thế batch demo đã chọn. Nếu Snowplow
+hoặc Debezium đang xử lý dữ liệu của lần chạy mới, nạp lại cùng batch ID sau
+khi bản ghi xuất hiện trong Kafka. Bộ kiểm tra liên kết phiên Snowplow, đơn
+CDC, bảng giao dịch và Customer 360 với manifest.
 
 ---
 

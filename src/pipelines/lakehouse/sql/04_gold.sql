@@ -3,11 +3,11 @@
 --
 -- Rules (docs/lakehouse-contract.md section 7):
 --   * One grain per table, stated in the comment above each table.
---   * Gold merges sources. This is the first layer where that happens.
+--   * Customer 360 combines website behavior and business CDC.
 --   * purchase_observed is behaviour, not revenue. Revenue comes only from
 --     the business CDC.
 --   * gold.customer_360 contains only customers with an authenticated_login
---     proof. REES46 never reaches this layer (P2).
+--     proof. REES46 never reaches that table (P2).
 --   * Deleted CDC records are hidden, never deleted.
 -- ---------------------------------------------------------------------------
 

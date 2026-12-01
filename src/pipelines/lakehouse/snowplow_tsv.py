@@ -82,8 +82,8 @@ _CONTEXT_WRAPPER = StructType([
     StructField("data", _CONTEXT_ARRAY),
 ])
 
-#: Snowplow writes timestamps as "yyyy-MM-dd HH:mm:ss" in UTC.
-_TS_FORMAT = "yyyy-MM-dd HH:mm:ss"
+#: Enriched events can include milliseconds. The local fixtures use whole seconds.
+_TS_FORMAT = "yyyy-MM-dd HH:mm:ss[.SSS]"
 
 
 def _field(name: str) -> Column:
@@ -111,12 +111,11 @@ def _entity_map(contexts: Column, entity: str) -> Column:
     )
 
 
-def add_parsed_columns(frame):
+def add_parsed_columns(frame, *, preserve=()):
     """Project a frame with a ``value`` column into flat Bronze columns.
 
     The input must have a ``value`` column holding the raw TSV row. The
-    result keeps ``value`` so the original payload stays available for
-    audit (contract P3).
+    result keeps it as ``raw_tsv`` and carries the requested Kafka columns.
     """
     # Pad the split result so every positional lookup is in range even for a
     # truncated row.
@@ -144,6 +143,7 @@ def add_parsed_columns(frame):
     event_schema = F.get_json_object(unstruct_json, "$.data.schema")
 
     return frame.withColumn("_fields", padded).select(
+        *preserve,
         # Identity of the event.
         F.col("value").alias("raw_tsv"),
         _field("event_id").alias("event_id"),
@@ -156,9 +156,9 @@ def add_parsed_columns(frame):
         # Timestamps. collector_tstamp is the server receipt time, which is
         # the reliable one; dvce_created_tstamp mirrors the client clock and
         # can drift.
-        F.to_timestamp(_field("collector_tstamp"), _TS_FORMAT).alias("event_time"),
-        F.to_timestamp(_field("dvce_created_tstamp"), _TS_FORMAT).alias("client_event_time"),
-        F.to_timestamp(_field("etl_tstamp"), _TS_FORMAT).alias("etl_tstamp"),
+        F.try_to_timestamp(_field("collector_tstamp"), F.lit(_TS_FORMAT)).alias("event_time"),
+        F.try_to_timestamp(_field("dvce_created_tstamp"), F.lit(_TS_FORMAT)).alias("client_event_time"),
+        F.try_to_timestamp(_field("etl_tstamp"), F.lit(_TS_FORMAT)).alias("etl_tstamp"),
 
         # Tracker context.
         _field("app_id").alias("app_id"),

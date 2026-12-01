@@ -87,20 +87,21 @@ def main() -> int:
     args = parser.parse_args()
 
     batch_id = args.batch_id or f"web-{datetime.now(timezone.utc):%Y%m%dT%H%M%S}"
-    spark = build_session("ingest-web-events")
+    spark = build_session("ingest-web-events", kafka=args.mode == "kafka")
 
     if args.mode == "kafka":
         raw = read_from_kafka(spark, args.topic, args.bootstrap)
         raw = raw.withColumn("value", F.col("value").cast("string"))
-        parsed = add_parsed_columns(raw)
+        parsed = add_parsed_columns(raw, preserve=("partition", "offset", "timestamp"))
         parsed = add_provenance(
             parsed,
-            topic=F.col("topic"),
+            topic=args.topic,
             partition=F.col("partition"),
             offset=F.col("offset"),
             timestamp=F.col("timestamp"),
             batch_id=batch_id,
         )
+        parsed = parsed.drop("partition", "offset", "timestamp")
     else:
         if not args.source:
             parser.error("--source is required in file mode")

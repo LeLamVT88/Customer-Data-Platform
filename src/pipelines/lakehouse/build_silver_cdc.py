@@ -47,7 +47,7 @@ def main() -> int:
 
     spark = build_session("build-silver-cdc")
 
-    bronze = spark.table(args.bronze_table)
+    bronze = spark.table(args.bronze_table).filter(F.col("op") != "t")
     if args.batch_id:
         bronze = bronze.filter(F.col("batch_id") == args.batch_id)
 

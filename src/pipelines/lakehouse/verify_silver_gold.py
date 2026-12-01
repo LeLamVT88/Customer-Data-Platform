@@ -99,7 +99,7 @@ def main() -> int:
         spark,
         """
         SELECT COUNT(*) FROM cdp.silver.rees46_events
-        WHERE price_raw IS NOT NULL AND price_raw <> '' AND price IS NULL
+        WHERE trim(price_raw) <> '' AND price IS NULL
         """,
     )
     check(
@@ -116,10 +116,17 @@ def main() -> int:
           AND quarantine_reason IN ('price_unparseable', 'negative_price')
         """,
     )
+    expected_quarantined_prices = scalar(
+        spark,
+        """
+        SELECT COUNT(*) FROM cdp.bronze.rees46_events
+        WHERE (trim(price_raw) <> '' AND price IS NULL) OR price < 0
+        """,
+    )
     check(
         "every unusable price is quarantined with a reason",
-        quarantined_prices > 0,
-        f"{quarantined_prices} rows",
+        quarantined_prices == expected_quarantined_prices,
+        f"{quarantined_prices} of {expected_quarantined_prices} rows",
     )
 
     reasons = spark.sql(

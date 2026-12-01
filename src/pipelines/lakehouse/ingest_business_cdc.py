@@ -27,6 +27,8 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+from pyspark.sql import functions as F
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from lakehouse.session import build_session  # noqa: E402
@@ -71,7 +73,6 @@ def main() -> int:
     parser.add_argument("--table", default=BRONZE_TABLE)
     args = parser.parse_args()
 
-    from pyspark.sql import functions as F
     from pyspark.sql.types import (
         StringType,
         StructField,
@@ -80,7 +81,7 @@ def main() -> int:
     )
 
     batch_id = args.batch_id or f"cdc-{datetime.now(timezone.utc):%Y%m%dT%H%M%S}"
-    spark = build_session("ingest-business-cdc")
+    spark = build_session("ingest-business-cdc", kafka=args.mode == "kafka")
 
     if args.mode == "kafka":
         raw = read_from_kafka(spark, args.bootstrap)
@@ -100,36 +101,34 @@ def main() -> int:
             F.get_json_object(F.col("value"), "$.kafka_timestamp").cast("long") / 1000
         ).cast(TimestampType())
 
-    # The Debezium envelope: {schema, payload:{before, after, source:{...}, op}}.
-    envelope = F.from_json(
-        F.col("value"),
-        StructType([
-            StructField("payload", StructType([
-                StructField("before", StringType()),
-                StructField("after", StringType()),
-                StructField("op", StringType()),
-                StructField("ts_ms", StringType()),
-                StructField("source", StructType([
-                    StructField("table", StringType()),
-                    StructField("ts_ms", StringType()),
-                    StructField("lsn", StringType()),
-                    StructField("txId", StringType()),
-                    StructField("snapshot", StringType()),
-                ])),
-            ])),
-        ]),
-    )
+    # Kafka disables converter schemas. The sample JSONL wraps the same fields in payload.
+    payload_schema = StructType([
+        StructField("before", StringType()),
+        StructField("after", StringType()),
+        StructField("op", StringType()),
+        StructField("source", StructType([
+            StructField("table", StringType()),
+            StructField("ts_ms", StringType()),
+            StructField("lsn", StringType()),
+            StructField("txId", StringType()),
+        ])),
+    ])
+    payload_json = F.coalesce(F.get_json_object("value", "$.payload"), F.col("value"))
+    envelope = F.from_json(payload_json, payload_schema)
+    message_key = F.col("key").cast("string") if args.mode == "kafka" else F.lit(None).cast("string")
 
     parsed = raw.select(
         kafka_topic.alias("kafka_topic"),
         kafka_partition.alias("kafka_partition"),
         kafka_offset.alias("kafka_offset"),
         kafka_timestamp.alias("kafka_timestamp"),
+        message_key.alias("message_key"),
         F.col("value"),
-    ).withColumn("payload", envelope["payload"])
+    ).withColumn("payload", envelope)
 
+    tombstone = F.col("value").isNull() & F.col("message_key").isNotNull()
     parsed = parsed.withColumn(
-        "source_table", F.coalesce(F.col("payload.source.table"), F.lit("unknown"))
+        "source_table", F.coalesce(F.col("payload.source.table"), F.substring_index("kafka_topic", ".", -1))
     ).withColumn(
         "op", F.col("payload.op")
     ).withColumn(
@@ -146,22 +145,21 @@ def main() -> int:
         "tx_id", F.col("payload.source.txId").cast("string")
     )
 
-    # A tombstone: the after image is null. Debezium sends op = 'd' for it.
+    # A delete has its own payload. The following Kafka tombstone has only a key.
     parsed = parsed.withColumn(
         "op",
-        F.when(
-            F.col("after_image").isNull() & F.col("op").isNotNull(),
-            F.lit("d"),
-        ).otherwise(F.col("op")),
+        F.when(tombstone, "t").otherwise(F.col("op")),
     ).withColumn(
         # P8: a snapshot read is not the same thing as a change.
         "op_category",
-        F.when(F.col("op") == F.lit("r"), F.lit("snapshot")).otherwise(F.lit("change")),
+        F.when(F.col("op") == "r", "snapshot")
+        .when(F.col("op") == "t", "tombstone")
+        .otherwise(F.lit("change")),
     )
 
     # The primary key of the record. It lives in the after image, or in the
     # before image for a delete.
-    key_source = F.coalesce(F.col("after_image"), F.col("before_image"))
+    key_source = F.coalesce("after_image", "before_image", "message_key")
     parsed = parsed.withColumn(
         "primary_key",
         F.map_from_entries(
@@ -189,7 +187,7 @@ def main() -> int:
     )
 
     parsed = parsed.withColumn(
-        "event_date", F.to_date(F.col("change_ts"))
+        "event_date", F.to_date(F.coalesce("change_ts", "kafka_timestamp"))
     ).withColumn(
         "source_system", F.lit("postgres_business")
     ).withColumn(
@@ -219,9 +217,10 @@ def main() -> int:
         F.col("batch_id"),
     )
 
-    null_dates = final.filter(F.col("event_date").isNull()).count()
-    if null_dates:
-        print(f"WARNING: {null_dates} records have no usable change_ts", file=sys.stderr)
+    invalid_records = final.filter(F.col("op").isNull() | F.col("event_date").isNull()).count()
+    if invalid_records:
+        print(f"{invalid_records} CDC records have no usable operation or date.", file=sys.stderr)
+        return 1
 
     total = final.count()
     print(f"Batch    : {batch_id}")

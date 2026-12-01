@@ -45,6 +45,7 @@ cdp.gold.*     — data mart phục vụ phân tích / API
 | `cdp.silver.rees46_events` | rees46_events | 1 event REES46 đã chuẩn hoá |
 | `cdp.silver.quarantine` | cả 3 nguồn | 1 bản ghi bị cách ly |
 | `cdp.silver.business_cdc` | business_cdc | 1 thay đổi CDC đã áp dụng |
+| `cdp.gold.rees46_daily_activity` | silver.rees46_events | 1 ngày UTC trong batch REES46 đã công bố |
 | `cdp.gold.user_behavior` | silver.web_events | 1 user × 1 ngày |
 | `cdp.gold.session_funnel` | silver.web_events | 1 session |
 | `cdp.gold.transaction` | silver.business_cdc | 1 order |
@@ -180,8 +181,8 @@ Nguồn: `cdp.business.public.{customers,products,orders,order_items,identity_li
 | Cột | Kiểu | Ghi chú |
 |---|---|---|
 | `source_table` | STRING | `customers` / `orders` / ... |
-| `op` | STRING | `r` (snapshot/insert) / `c` (create) / `u` (update) / `d` (delete) |
-| `op_category` | STRING | `snapshot` / `change` — tách rõ theo P8 |
+| `op` | STRING | `r` (snapshot) / `c` (create) / `u` (update) / `d` (delete) / `t` (tombstone) |
+| `op_category` | STRING | `snapshot` / `change` / `tombstone` |
 | `before_image` | VARIANT | JSON `before`, NULL nếu không có |
 | `after_image` | VARIANT | JSON `after`, NULL nếu là tombstone |
 | `primary_key` | MAP<STRING,STRING> | Khoá chính của bản ghi |
@@ -199,8 +200,8 @@ Nguồn: `cdp.business.public.{customers,products,orders,order_items,identity_li
 > (snapshot có `lsn = null`). Vì vậy khoá chính xác là offset; `source_lsn` chỉ
 > để tham khảo và đối soát.
 
-**Tombstone:** giá trị Kafka là NULL kèm key. Bronze lưu `after_image = NULL`
-và `op = 'd'`. Không được xoá bản ghi — CDC là append-only.
+**Tombstone:** giá trị Kafka là NULL kèm key. Bronze giữ key, offset và
+`op = 't'`. Silver áp dụng bản ghi delete `op = 'd'` khi dựng trạng thái.
 
 ---
 
@@ -293,6 +294,15 @@ Quy tắc áp dụng:
 ---
 
 ## 7. Tầng Gold
+
+### REES46 theo ngày
+
+`cdp.gold.rees46_daily_activity` có một dòng mỗi ngày UTC. Các cột
+`view_count`, `cart_count` và `purchase_count` đếm sự kiện. `cart_count` tính
+cả tên `addtocart` từ bộ mẫu. `other_event_count` đếm các loại còn lại. `user_count` và
+`session_count` đếm ID khác nhau trong ngày, bỏ giá trị trống. Tổng các
+distinct theo ngày có thể đếm lại cùng một ID xuất hiện ở ngày khác.
+`source_batch_id` và `silver_snapshot_id` xác định phiên bản Silver đã dùng.
 
 ### 7.1 `cdp.gold.user_behavior`
 

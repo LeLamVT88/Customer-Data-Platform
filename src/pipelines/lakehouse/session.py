@@ -137,6 +137,8 @@ def build_session(
     app_name: str = "cdp-lakehouse",
     extra: Mapping[str, Any] | None = None,
     master: str = "local[4]",
+    *,
+    kafka: bool = False,
 ) -> SparkSession:
     """Create a Spark session configured for the lakehouse.
 
@@ -144,6 +146,10 @@ def build_session(
     used by tests and by the ingestion jobs to tweak memory settings.
     """
     properties = load_properties()
+    if kafka:
+        connector = f"org.apache.spark:spark-sql-kafka-0-10_2.12:{pyspark.__version__}"
+        packages = properties.get("spark.jars.packages")
+        properties["spark.jars.packages"] = f"{packages},{connector}" if packages else connector
     if extra:
         properties.update({str(k): str(v) for k, v in extra.items()})
 

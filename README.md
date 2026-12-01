@@ -1,8 +1,8 @@
 # Customer Data Platform
 
-Dự án chuẩn bị hai nguồn cho một Lakehouse chung: dữ liệu lịch sử REES46 và
-website demo (hành vi Snowplow/Kafka cùng nghiệp vụ PostgreSQL/Debezium).
-Lakehouse REES46 cũ đã được gỡ ngày 12/11/2026.
+Dự án xây Lakehouse phân tích dữ liệu lịch sử từ CSV REES46. Website demo
+minh họa cách áp dụng cùng kiến trúc cho dữ liệu doanh nghiệp, với hành vi qua
+Snowplow/Kafka và nghiệp vụ qua PostgreSQL/Debezium.
 
 Lakehouse dùng **Apache Iceberg** trên **Apache Spark 3.5**, chia ba tầng:
 
@@ -10,7 +10,7 @@ Lakehouse dùng **Apache Iceberg** trên **Apache Spark 3.5**, chia ba tầng:
 | --- | --- |
 | Bronze | Dữ liệu thô, ghi theo batch idempotent, có cột truy vết nguồn |
 | Silver | Chuẩn hoá, đánh dấu chất lượng, tách phần nhiễm sang quarantine |
-| Gold | Behaviour mart và business mart phục vụ phân tích |
+| Gold | Hoạt động REES46 theo ngày, hành vi và giao dịch của website demo |
 
 Tài liệu:
 
@@ -32,9 +32,15 @@ Cấu trúc mã nguồn:
 | `scripts/` | Script chạy job, pipeline và quản lý stack |
 | `tools/jars/` | Iceberg Spark runtime, Iceberg AWS bundle, JDBC driver PostgreSQL |
 
-## Chạy pipeline lakehouse
+## Chạy REES46 trên máy local
 
-Stack đầy đủ chạy trong Docker, nên không cần cài PostgreSQL hay MinIO:
+Luồng chính dùng Spark và Iceberg trên hệ thống tệp local. Chạy từ CSV
+`data/REES46/2019-Oct.csv` tới bảng `cdp.gold.rees46_daily_activity`, sau đó xuất
+CSV và biểu đồ theo ngày. Xem [lệnh chạy và đối soát](docs/lakehouse-deployment.md#rees46-local).
+
+## Chạy pipeline minh họa
+
+Docker chạy PostgreSQL và SeaweedFS. PySpark và JDK chạy trên máy.
 
 ```powershell
 python -m venv .venv
@@ -54,6 +60,8 @@ all checks passed
 
 Chi tiết, gồm cách xử lý sự cố và cách chạy trên AWS S3 thật, nằm ở
 [docs/setup-teammate.md](docs/setup-teammate.md).
+Xem [kịch bản website qua Kafka tới Gold](docs/lakehouse-deployment.md#gold-website-demo)
+để đối chiếu một đơn hàng từ website tới bảng giao dịch và Customer 360.
 
 ## Chạy nguồn demo
 

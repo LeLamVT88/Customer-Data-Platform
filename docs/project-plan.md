@@ -1,20 +1,19 @@
 # Kế hoạch Customer Data Platform — Lakehouse chung
 
-Cập nhật ngày 12/11/2026. Theo yêu cầu xây lại từ đầu, phần Lakehouse REES46
-cũ đã được gỡ. Hiện dự án giữ hai nguồn đầu vào; Lakehouse chung trong tài liệu
-này là thiết kế dự kiến, chưa có code, bảng dữ liệu hoặc hạ tầng triển khai.
+Cập nhật ngày 01/12/2026. Luồng chính dùng CSV REES46 và được nghiệm thu trên
+máy local trước khi triển khai lên AWS S3. Website demo minh họa cách áp dụng
+cùng kiến trúc cho dữ liệu doanh nghiệp.
 
 ## 1. Mục tiêu
 
 Xây một Lakehouse chung để thu thập, lưu trữ, chuẩn hóa và tổng hợp:
 
-- **REES46:** hành vi thương mại điện tử lịch sử, dùng phân tích và đánh giá
+- **REES46, luồng chính:** hành vi thương mại điện tử lịch sử, dùng phân tích và đánh giá
   khả năng xử lý dữ liệu lớn.
-- **Website demo:** hành vi qua Snowplow/Kafka và nghiệp vụ qua
-  PostgreSQL/Debezium/Kafka, dùng xây hồ sơ khách hàng và phân tích giao dịch.
+- **Website demo, luồng minh họa:** hành vi qua Snowplow/Kafka và nghiệp vụ qua
+  PostgreSQL/Debezium/Kafka, dùng minh họa hồ sơ khách hàng và phân tích giao dịch.
 
-Chung catalog, warehouse và các tầng Bronze/Silver/Gold không có nghĩa phải
-ép mọi nguồn vào cùng một bảng hoặc ghép danh tính giữa hai tập dữ liệu.
+Hai luồng dùng cùng kiến trúc Bronze/Silver/Gold, với bảng và danh tính riêng theo nguồn.
 
 > **Hợp đồng dữ liệu đã chốt:** [lakehouse-contract.md](lakehouse-contract.md) —
 > định nghĩa bảng Bronze/Silver/Gold, grain, khoá chống lặp, quy tắc danh tính
@@ -31,12 +30,12 @@ Chung catalog, warehouse và các tầng Bronze/Silver/Gold không có nghĩa ph
 | Snowplow/Kafka | Đã có Collector, Enrich/Iglu, raw/good/bad và observer |
 | PostgreSQL/Debezium/Kafka CDC | Đã có snapshot và thay đổi insert/update/delete |
 | Nghiệm thu nguồn | Giữ bộ bằng chứng 24 kiểm tra PASS ngày 09/11/2026 |
-| Lakehouse REES46 cũ | Đã gỡ code, cấu hình, batch, Gold export, benchmark và dữ liệu Docker |
-| Lakehouse chung hai nguồn | Chưa triển khai |
-| Customer 360 và API trên Gold | Chưa triển khai |
+| REES46 Bronze và Silver local | Đã nạp và đối soát toàn bộ 42.448.764 sự kiện |
+| REES46 Gold local | `rees46_daily_activity` có đủ 31 ngày UTC, có CSV và biểu đồ |
+| REES46 trên S3 | Báo cáo 26/11 ghi nhận Bronze toàn tháng. Silver và Gold chờ quyền AWS và catalog `iceberg_s3` |
+| Gold website | Kịch bản Kafka thật ngày 01/12 đạt 7/7 kiểm tra, với một đơn thanh toán mô phỏng và một hồ sơ Customer 360 |
 
-Dashboard hiện tại đọc dữ liệu observer Kafka trong PostgreSQL. Nó chưa phải
-lớp phục vụ dữ liệu Gold của Lakehouse.
+Dashboard hiện tại đọc dữ liệu observer Kafka trong PostgreSQL.
 
 ## 3. Nguồn đầu vào được giữ
 
@@ -49,13 +48,12 @@ event_time,event_type,product_id,category_id,category_code,brand,price,user_id,u
 ```
 
 Khoảng thời gian từ 01/10/2019 đến hết 31/10/2019 UTC. Profiling đã khảo sát
-toàn file, nhưng không chứng minh đã nạp vào Lakehouse mới. Distinct trong
-profiling là ước lượng. Nguồn/ngày tải và điều kiện sử dụng bản tải chưa được
-xác minh. CSV gốc không commit Git.
+toàn file và dùng ước lượng distinct. Gold tính distinct chính xác theo ngày.
+Nguồn/ngày tải và điều kiện sử dụng bản tải chưa được xác minh. CSV gốc nằm
+ngoài Git.
 
-Công cụ còn giữ: `src/pipelines/inspect_rees46_dataset.py`, hỗ trợ profiling
-và xuất prefix để xem dữ liệu. Adapter Bronze/Silver cũ đã được gỡ; các batch
-mẫu cũ không còn được dùng làm đầu vào của kiến trúc mới.
+`src/pipelines/inspect_rees46_dataset.py` hỗ trợ profiling và xuất prefix để xem
+dữ liệu. Luồng chính nạp từ CSV gốc qua `ingest_rees46.py`.
 
 ### Website demo
 
@@ -68,40 +66,27 @@ Nguồn nghiệp vụ có customers, products, orders, order_items và identity_
 Generator tạo hành vi và giao dịch qua API, lưu ground truth riêng để đối soát.
 Xem contract, các topic và cách chạy trong [operations.md](operations.md).
 
-## 4. Kiến trúc dự kiến
-
-![Kiến trúc Lakehouse chung dự kiến](diagrams/cdp-architecture.png)
+## 4. Kiến trúc
 
 ```mermaid
 flowchart TD
-    R[REES46 CSV gốc] --> RB[Adapter / batch ingestion — cần xây]
+    R[REES46 CSV gốc] --> RB[Bronze REES46] --> RS[Silver REES46] --> RG[Gold hoạt động theo ngày]
+    RS --> Q[Quarantine]
+    RG --> BI[CSV và biểu đồ]
     W[Website demo] --> T[Snowplow Collector → Kafka raw → Enrich/Iglu]
-    T --> K[Kafka good / bad]
+    T --> K[Kafka good]
+    T --> F[Kafka bad]
     W --> P[FastAPI / PostgreSQL → Debezium]
     P --> C[Kafka CDC]
-    K -.-> I[Kafka ingestion — cần xây]
-    C -.-> I
-    subgraph L[Lakehouse chung — chưa triển khai]
-      B[Bronze: payload nguồn và metadata]
-      S[Silver: chuẩn hóa và trạng thái nghiệp vụ]
-      Q[Quarantine: dữ liệu lỗi và lý do]
-      G[Gold: data marts]
-      U[Customer 360: nguồn website có bằng chứng danh tính]
-      B --> S
-      B --> Q
-      S --> G
-      S --> U
-    end
-    RB -.-> B
-    I -.-> B
-    G --> BI[SQL / BI / export — dự kiến]
-    U --> API[API / giao diện khách hàng — dự kiến]
+    K --> B[Bronze website]
+    C --> B
+    B --> S[Silver web và CDC]
+    S --> G[Gold hành vi, giao dịch và Customer 360]
 ```
 
-Các công nghệ dự kiến là Spark, Apache Iceberg và object storage tương thích S3.
-Cấu hình triển khai, partition, checkpoint và schema sẽ được chốt khi xây mới.
-Hai nguồn có bảng Bronze riêng theo contract; Silver chỉ hợp nhất những trường
-có cùng ý nghĩa. Các bảng nghiệp vụ CDC giữ trạng thái theo khóa nguồn.
+Spark xử lý và ghi bảng Iceberg. Warehouse chính nằm trên hệ thống tệp khi
+chạy local và dùng object storage khi chuyển sang S3. Các bảng nghiệp vụ CDC
+giữ trạng thái theo khóa nguồn.
 
 ## 5. Nguyên tắc cho thiết kế mới
 
@@ -117,25 +102,14 @@ có cùng ý nghĩa. Các bảng nghiệp vụ CDC giữ trạng thái theo khó
 - Không cộng các mẫu REES46 chồng lặp thành dữ liệu toàn tháng.
 - Đối soát cả ID, giá trị và tổng số dòng; không chỉ dựa vào thông báo job chạy xong.
 
-## 6. Lộ trình xây lại
+## 6. Lộ trình
 
-1. ✅ Chốt contract chung, bảng theo nguồn, grain, khóa và chính sách lưu dữ liệu
-   → [lakehouse-contract.md](lakehouse-contract.md) (19/11/2026; còn §11 chờ
-   thầy/team review).
-2. Thiết lập một catalog/warehouse dùng chung, cấu hình chạy local mới.
-3. Xây ingestion REES46 và Kafka hành vi/CDC vào Bronze có metadata truy vết.
-4. Xây Silver, quarantine, trạng thái CDC và kiểm tra replay/khôi phục.
-5. Xây Gold hành vi, Gold giao dịch và Customer 360 từ nguồn website.
-6. Kết nối API/dashboard với Gold, kiểm chứng đầu cuối và đo hiệu năng.
-
-Airflow, Kubernetes và HA chỉ xem xét sau khi pipeline local được nghiệm thu.
-
-Trước khi bước 2, cần khôi phục môi trường local: `src/demo/sources/runtime.py`
-dùng lệnh POSIX `ps` nên `runtime up` không chạy được trên Windows; dependency
-`kafka-python` và `snowplow-analytics-sdk` cũng chưa được cài trong `.venv`.
-
-Hướng dẫn dựng stack Iceberg local (catalog + storage + Spark) nằm ở
-[lakehouse-deployment.md](lakehouse-deployment.md).
+1. Hoàn thành Bronze → Silver → Gold REES46 local, đối soát toàn tháng và xuất
+   kết quả. [Lệnh chạy REES46 local](lakehouse-deployment.md#rees46-local).
+2. Khi có quyền AWS và catalog `iceberg_s3`, xác nhận snapshot Bronze rồi chạy
+   Silver → Gold trên S3. Lưu batch ID, snapshot và kết quả đối soát.
+3. Minh họa một khách đăng nhập và thanh toán mô phỏng. Đối chiếu sự kiện
+   Snowplow, trạng thái đơn CDC và hồ sơ Customer 360 với manifest của lần chạy.
 
 ## 7. Phạm vi đã dọn ngày 12/11/2026
 

@@ -34,7 +34,15 @@ $LaunchArgs = @('-m', "$Package.$Job")
 if ($Job.EndsWith('.py')) {
     $ScriptPath = (Resolve-Path -LiteralPath $Job).Path
     $PackageDir = Join-Path $RepoRoot 'src/lakehouse'
-    $RelativePath = [IO.Path]::GetRelativePath($PackageDir, $ScriptPath)
+    # [IO.Path]::GetRelativePath only exists on .NET Core, so the relative
+    # path is computed by hand to keep the script usable on Windows
+    # PowerShell 5.1.
+    $NormalizedDir = $PackageDir.TrimEnd('\', '/')
+    if ($ScriptPath.StartsWith("$NormalizedDir\", [StringComparison]::OrdinalIgnoreCase)) {
+        $RelativePath = $ScriptPath.Substring($NormalizedDir.Length + 1)
+    } else {
+        $RelativePath = "..\$ScriptPath"
+    }
     if ($RelativePath -match '^\.\.[\\/]' -or [IO.Path]::IsPathRooted($RelativePath)) {
         $LaunchArgs = @($ScriptPath)
     } else {

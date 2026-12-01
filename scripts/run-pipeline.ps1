@@ -14,20 +14,29 @@
     The scripts use the sample data in data/ so the run works without the
     source stack. Pass -UseKafka to read the real topics instead.
 
-    Pass -Docker to run against the container stack instead of the native one.
-    That stack only needs Docker Desktop, so a teammate without PostgreSQL
-    and MinIO installed can still reproduce the run with one command.
+    The stack selects the catalog and the storage:
+
+      Native      PostgreSQL and MinIO installed on the machine
+      Docker      the same two services as containers
+      Filesystem  the Iceberg Hadoop catalog on a local folder, which needs
+                  no service at all and no administrator rights
 
 .EXAMPLE
     .\scripts\run-pipeline.ps1
     .\scripts\run-pipeline.ps1 -Rebuild
     .\scripts\run-pipeline.ps1 -Docker
+    .\scripts\run-pipeline.ps1 -Stack Filesystem
 #>
 
 [CmdletBinding()]
 param(
     [switch]$Rebuild,
     [switch]$UseKafka,
+
+    [ValidateSet('Native', 'Docker', 'Filesystem')]
+    [string]$Stack = 'Native',
+
+    # Kept for compatibility with the earlier flag.
     [switch]$Docker
 )
 
@@ -35,7 +44,7 @@ $ErrorActionPreference = 'Stop'
 
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $Package = 'src.lakehouse'
-$Stack = if ($Docker) { 'Docker' } else { 'Native' }
+if ($Docker -and $Stack -eq 'Native') { $Stack = 'Docker' }
 . (Join-Path $PSScriptRoot 'lakehouse-env.ps1')
 $Python = Get-CdpPython -RepoRoot $RepoRoot
 
@@ -54,9 +63,9 @@ try {
     Write-Step "Lakehouse pipeline"
     Write-Host "    repo     : $RepoRoot"
     Write-Host "    mode     : $(if ($UseKafka) { 'kafka' } else { 'sample files' })"
-    Write-Host "    stack    : $(if ($Docker) { 'docker' } else { 'native' })"
+    Write-Host "    stack    : $Stack"
 
-    if ($Docker) {
+    if ($Stack -eq 'Docker') {
         # The catalog and the storage have to be up before the DDL runs.
         & .\scripts\lakehouse-docker.ps1 start
         if ($LASTEXITCODE -ne 0) {

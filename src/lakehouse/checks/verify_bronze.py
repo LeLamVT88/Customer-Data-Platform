@@ -175,13 +175,22 @@ def main() -> int:
         "SELECT file_path, file_format FROM cdp.bronze.rees46_events.files LIMIT 5"
     ).collect()
     # The warehouse path comes from the configuration, because the same code
-    # runs against the local MinIO bucket and against a real S3 bucket.
+    # runs against the local MinIO bucket, a real S3 bucket and the local
+    # filesystem catalog.
     warehouse = load_properties().get(
         "spark.sql.catalog.cdp.warehouse", "s3://cdp/warehouse"
     )
+    # Iceberg reports a local path with forward slashes, while the
+    # configuration holds the Windows path with backslashes. Both are
+    # normalised before the comparison, otherwise the check fails on
+    # Windows even though the files are in the right place.
+    def _normalise(path: str) -> str:
+        return path.replace("\\", "/").rstrip("/")
+
+    prefix = _normalise(warehouse)
     results.check(
         f"data files are parquet under {warehouse}",
-        all(row.file_path.startswith(warehouse) for row in metadata)
+        all(_normalise(row.file_path).startswith(prefix) for row in metadata)
         and all(row.file_format == "PARQUET" for row in metadata),
         f"{len(metadata)} file(s)",
     )

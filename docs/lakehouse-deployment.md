@@ -15,6 +15,40 @@ Các cấu hình nằm ở `config/spark/`. Runtime Iceberg, AWS SDK bundle và 
 PostgreSQL nằm ở `tools/jars/`. Runner Windows tìm `winutils.exe` và
 `hadoop.dll` trong `tools/hadoop/bin/`.
 
+## Máy không có quyền cài dịch vụ
+
+Khi không được cài PostgreSQL, MinIO, hoặc không được chạy Docker, dùng stack
+**Filesystem**. Ở stack này Iceberg dùng Hadoop catalog: metadata và dữ liệu
+đều nằm trong `data/lakehouse/warehouse` trên ổ đĩa, nên không có tiến
+trình nào phải chạy nền và không cần quyền quản trị.
+
+```powershell
+.\scripts\run-pipeline.ps1 -Stack Filesystem
+```
+
+Kết quả mong đợi ở cuối:
+
+```
+passed: 32   failed: 0
+all checks passed
+```
+
+Vì sao vẫn dùng được Iceberg: định dạng bảng, snapshot, partition và cơ
+chế time travel là của Iceberg, không phụ thuộc catalog nào. Chỉ chỗ lưu
+metadata thay đổi: JDBC catalog lưu trong database, Hadoop catalog lưu trong
+thư mục `metadata/` cạnh dữ liệu.
+
+Giới hạn của stack Filesystem: không có cơ chế lock, nên không chạy được
+nhiều tiến trình ghi cùng lúc vào một bảng. Chạy tuần tự là đủ cho môi
+trường dev.
+
+Máy có Docker thì dùng stack Docker để có catalog PostgreSQL thật, tách
+metadata khỏi dữ liệu như production:
+
+```powershell
+.\scripts\run-pipeline.ps1 -Stack Docker
+```
+
 ## REES46 local
 
 Dùng CSV gốc `data/REES46/2019-Oct.csv` để dựng Bronze, kiểm chứng Silver và

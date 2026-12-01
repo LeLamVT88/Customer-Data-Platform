@@ -7,7 +7,7 @@
     installed on the machine. This script runs the same two services as
     containers instead, so a teammate only needs Docker.
 
-    Both stacks publish the same ports:
+    Docker publishes the following ports:
       * catalog  PostgreSQL   127.0.0.1:15434
       * storage  SeaweedFS    127.0.0.1:8333
 
@@ -30,27 +30,10 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $RepoRoot = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'lakehouse-env.ps1')
 $ComposeFile = Join-Path $RepoRoot 'config\docker\compose.lakehouse.yml'
 $CatalogPort = 15434
 $StoragePort = 8333
-
-function Write-Step($Message) { Write-Host "==> $Message" -ForegroundColor Cyan }
-function Write-Ok($Message) { Write-Host "    OK  $Message" -ForegroundColor Green }
-function Write-Warn($Message) { Write-Host "    --  $Message" -ForegroundColor Yellow }
-function Write-Fail($Message) { Write-Host "    FAIL  $Message" -ForegroundColor Red }
-
-function Test-TcpPort([int]$Port) {
-    $client = New-Object System.Net.Sockets.TcpClient
-    try {
-        $task = $client.ConnectAsync('127.0.0.1', $Port)
-        if (-not $task.Wait(500)) { return $false }
-        return $client.Connected
-    } catch {
-        return $false
-    } finally {
-        $client.Close()
-    }
-}
 
 function Invoke-Compose([string[]]$ComposeArgs) {
     # Docker writes progress and warnings to stderr. With
@@ -85,7 +68,7 @@ function Start-Stack {
     Invoke-Compose @('up', '-d')
     Write-Step 'Waiting for the services to become healthy'
     for ($i = 0; $i -lt 60; $i++) {
-        if ((Test-TcpPort $CatalogPort) -and (Test-TcpPort $StoragePort)) {
+        if ((Test-TcpPort $CatalogPort -TimeoutMs 500) -and (Test-TcpPort $StoragePort -TimeoutMs 500)) {
             Write-Ok "catalog  PostgreSQL  127.0.0.1:$CatalogPort"
             Write-Ok "storage  SeaweedFS   127.0.0.1:$StoragePort"
             return
@@ -107,9 +90,9 @@ function Show-Status {
     Write-Host ''
     Write-Host 'Lakehouse stack (Docker)' -ForegroundColor Cyan
     Write-Host '-------------------------' -ForegroundColor Cyan
-    if (Test-TcpPort $CatalogPort) { Write-Ok "catalog  PostgreSQL  127.0.0.1:$CatalogPort" }
+    if (Test-TcpPort $CatalogPort -TimeoutMs 500) { Write-Ok "catalog  PostgreSQL  127.0.0.1:$CatalogPort" }
     else { Write-Warn "catalog  PostgreSQL  127.0.0.1:$CatalogPort  (stopped)" }
-    if (Test-TcpPort $StoragePort) { Write-Ok "storage  SeaweedFS   127.0.0.1:$StoragePort" }
+    if (Test-TcpPort $StoragePort -TimeoutMs 500) { Write-Ok "storage  SeaweedFS   127.0.0.1:$StoragePort" }
     else { Write-Warn "storage  SeaweedFS   127.0.0.1:$StoragePort  (stopped)" }
     Write-Host ''
     $ErrorActionPreference = 'Continue'

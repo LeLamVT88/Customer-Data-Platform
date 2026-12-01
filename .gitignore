@@ -5,7 +5,7 @@
 .venv/
 __pycache__/
 build/
-# Ignore generated datasets at the project root; keep src/pipelines source code.
+# Local datasets, warehouses and reports.
 /data/
 .cache/
 # Demo logs
@@ -20,3 +20,4 @@ docs/iceberg-design.pdf
 # make_*_docx.py scripts and are not published to the repository.
 docs/briefing-cho-giang-vien.docx
 docs/iceberg-design.docx
+docs/work-report-*.docx

@@ -1,18 +1,21 @@
-<#
-.SYNOPSIS
-    Shared helpers for the lakehouse job runners.
+# Shared PowerShell helpers for the Lakehouse launchers.
 
-.DESCRIPTION
-    The job runners need three things before PySpark will start: a Python
-    interpreter, a JDK 17 and the Hadoop home directory. Finding them by
-    hand is error prone, so the lookup lives here and is shared by
-    run-job.ps1, run-job-docker.ps1 and run-job-s3.ps1.
+function Write-Step($Message) { Write-Host "==> $Message" -ForegroundColor Cyan }
+function Write-Ok($Message) { Write-Host "    OK  $Message" -ForegroundColor Green }
+function Write-Warn($Message) { Write-Host "    --  $Message" -ForegroundColor Yellow }
+function Write-Fail($Message) { Write-Host "    FAIL  $Message" -ForegroundColor Red }
 
-    The JDK is located automatically instead of being hard coded to
-    "C:\Program Files\Java\jdk-17", so a teammate with the JDK somewhere
-    else does not have to edit the scripts. Set JAVA_HOME or CDP_JDK17 to
-    override the search.
-#>
+function Test-TcpPort([int]$Port, [int]$TimeoutMs = 1500) {
+    $Client = [System.Net.Sockets.TcpClient]::new()
+    try {
+        $Connection = $Client.ConnectAsync('127.0.0.1', $Port)
+        return $Connection.Wait($TimeoutMs) -and $Client.Connected
+    } catch {
+        return $false
+    } finally {
+        $Client.Dispose()
+    }
+}
 
 function Get-CdpPython {
     <#
@@ -33,17 +36,6 @@ function Get-CdpPython {
 }
 
 function Get-CdpJdk17 {
-    <#
-    .SYNOPSIS
-        Return the home directory of a JDK 17.
-
-    .DESCRIPTION
-        The search order is CDP_JDK17, JAVA_HOME, the JAVA_HOME that is
-        already on the PATH and the usual installation directories. Only a
-        version 17 is accepted, because Spark 3.5 fails on a newer JDK.
-    #>
-    param([string]$RepoRoot)
-
     $candidates = @()
 
     if ($env:CDP_JDK17) { $candidates += $env:CDP_JDK17 }
@@ -68,7 +60,9 @@ function Get-CdpJdk17 {
         '/usr/lib/jvm/java-17-openjdk',
         '/usr/lib/jvm/temurin-17-jdk-amd64',
         '/Library/Java/JavaVirtualMachines/temurin-17.jdk/Contents/Home',
-        '/Library/Java/JavaVirtualMachines/jdk-17.jdk/Contents/Home'
+        '/Library/Java/JavaVirtualMachines/jdk-17.jdk/Contents/Home',
+        '/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home',
+        '/usr/local/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home'
     )
 
     foreach ($candidate in $candidates) {
@@ -102,15 +96,12 @@ function Get-CdpHadoopHome {
 
     .DESCRIPTION
         Windows needs the winutils binaries for the Hadoop native calls.
-        Linux and macOS do not, and the directory is not tracked for them.
+    Linux and macOS use Spark's bundled Hadoop libraries.
     #>
     param([string]$RepoRoot)
 
+    if (-not ($IsWindows -or $env:OS -eq 'Windows_NT')) { return $null }
     $hadoop = Join-Path $RepoRoot 'tools\hadoop'
     if (Test-Path (Join-Path $hadoop 'bin\winutils.exe')) { return $hadoop }
-    if ($IsWindows -or $env:OS -eq 'Windows_NT') {
-        if (Test-Path $hadoop) { return $hadoop }
-        throw 'tools\hadoop is missing the winutils binaries. Clone the repository with them included.'
-    }
-    return $null
+    throw 'tools\hadoop is missing the winutils binaries. Clone the repository with them included.'
 }

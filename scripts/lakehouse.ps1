@@ -26,6 +26,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $RepoRoot = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'lakehouse-env.ps1')
 $DataDir = Join-Path $RepoRoot 'data'
 $MinioData = Join-Path $DataDir 'minio'
 $CatalogData = Join-Path $env:LOCALAPPDATA 'cdp-iceberg-catalog'
@@ -41,20 +42,6 @@ $StoragePassword = 'cdp-local-storage'
 $PostgresBin = 'C:\Program Files\PostgreSQL\18\bin'
 $MinioExe = Join-Path $RepoRoot 'tools\bin\minio.exe'
 $McExe = Join-Path $RepoRoot 'tools\bin\mc.exe'
-
-function Write-Step($Message) { Write-Host "==> $Message" -ForegroundColor Cyan }
-function Write-Ok($Message) { Write-Host "    OK  $Message" -ForegroundColor Green }
-function Write-Warn($Message) { Write-Host "    --  $Message" -ForegroundColor Yellow }
-
-function Test-TcpPort([int]$Port, [int]$TimeoutMs = 1500) {
-    try {
-        $client = [System.Net.Sockets.TcpClient]::new()
-        $task = $client.ConnectAsync('127.0.0.1', $Port)
-        if (-not $task.Wait($TimeoutMs)) { $client.Close(); return $false }
-        $client.Close()
-        return $true
-    } catch { return $false }
-}
 
 function Get-CatalogRunning {
     if (-not (Test-Path $CatalogData)) { return $false }

@@ -52,7 +52,7 @@ toàn file và dùng ước lượng distinct. Gold tính distinct chính xác t
 Nguồn/ngày tải và điều kiện sử dụng bản tải chưa được xác minh. CSV gốc nằm
 ngoài Git.
 
-`src/pipelines/inspect_rees46_dataset.py` hỗ trợ profiling và xuất prefix để xem
+`src/lakehouse/rees46/profile_csv.py` hỗ trợ profiling và xuất prefix để xem
 dữ liệu. Luồng chính nạp từ CSV gốc qua `ingest_rees46.py`.
 
 ### Website demo
@@ -102,24 +102,8 @@ giữ trạng thái theo khóa nguồn.
 - Không cộng các mẫu REES46 chồng lặp thành dữ liệu toàn tháng.
 - Đối soát cả ID, giá trị và tổng số dòng; không chỉ dựa vào thông báo job chạy xong.
 
-## 6. Lộ trình
+## 6. Mốc tiếp theo
 
-1. Hoàn thành Bronze → Silver → Gold REES46 local, đối soát toàn tháng và xuất
-   kết quả. [Lệnh chạy REES46 local](lakehouse-deployment.md#rees46-local).
-2. Khi có quyền AWS và catalog `iceberg_s3`, xác nhận snapshot Bronze rồi chạy
-   Silver → Gold trên S3. Lưu batch ID, snapshot và kết quả đối soát.
-3. Minh họa một khách đăng nhập và thanh toán mô phỏng. Đối chiếu sự kiện
-   Snowplow, trạng thái đơn CDC và hồ sơ Customer 360 với manifest của lần chạy.
-
-## 7. Phạm vi đã dọn ngày 12/11/2026
-
-- Xóa các job Spark/Iceberg trong `src/pipelines/lakehouse/`, các job Micro →
-  Iceberg cũ dùng chung helper, adapter REES46 cũ và kiểm thử tương ứng.
-- Xóa script chạy/benchmark, Compose/Dockerfile Lakehouse và cấu hình Spark/S3.
-- Xóa batch REES46 đã sinh, Gold export và báo cáo benchmark/cleanup cũ.
-- Xóa container, network mặc định, volume catalog/storage và image riêng
-  `cdp-lakehouse-spark:latest` của stack Lakehouse cũ.
-
-CSV gốc, profiling REES46, nguồn website/Kafka/CDC và bằng chứng nghiệm thu
-nguồn được giữ. Báo cáo lý thuyết Snowplow DOCX là tài liệu lịch sử, không dùng
-để xác định trạng thái triển khai hiện tại. Báo cáo mới cần dựa vào tài liệu này.
+Khi có quyền AWS và catalog `iceberg_s3`, xác nhận snapshot Bronze rồi chạy
+Silver → Gold trên S3. Lưu batch ID, snapshot và kết quả đối soát. Xem
+[lệnh chạy REES46](lakehouse-deployment.md) và [kịch bản website](operations.md#kafka-đến-gold).

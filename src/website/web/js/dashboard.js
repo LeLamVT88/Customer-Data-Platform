@@ -1,0 +1,437 @@
+/**
+ * src/website/web/js/dashboard.js — CDP Demo Dashboard (đọc từ Snowplow)
+ *
+ * Nguồn dữ liệu duy nhất là Demo API, và Demo API đọc trực tiếp từ
+ * PostgreSQL observer của Kafka:
+ *
+ *   Snowplow Collector ──▶ Kafka ──▶ Enrich ──▶ Kafka ──▶ observer PostgreSQL ──▶ Demo API ──▶ dashboard
+ *
+ * Features:
+ *  - Per-persona funnel view (Lina / Minh / Hoa / Quang)
+ *  - Cart abandonment rate
+ *  - Top search queries
+ *  - Top wishlisted products
+ *  - Events by type (bar chart)
+ *  - Category distribution (bar chart)
+ */
+
+import { api, API_BASE } from './api.js';
+
+// ── Canvas bar chart helper ─────────────────────────────────────────────────
+
+function drawBarChart(canvasId, labels, values, color = '#0d6efd') {
+  const canvas = document.getElementById(canvasId);
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width = canvas.parentElement?.clientWidth || 600;
+  const H = canvas.height = 200;
+  const pad = { top: 10, right: 10, bottom: 40, left: 10 };
+  const n = values.length;
+  if (n === 0) {
+    ctx.fillStyle = '#6c757d';
+    ctx.font = '14px system-ui';
+    ctx.textAlign = 'center';
+    ctx.fillText('Chưa có dữ liệu — chạy bot hoặc duyệt trang web.', W / 2, H / 2);
+    return;
+  }
+  const max = Math.max(...values, 1);
+  const barW = (W - pad.left - pad.right) / n - 4;
+  const chartH = H - pad.top - pad.bottom;
+
+  ctx.clearRect(0, 0, W, H);
+  values.forEach((v, i) => {
+    const barH = (v / max) * chartH;
+    const x = pad.left + i * ((W - pad.left - pad.right) / n) + 2;
+    const y = pad.top + chartH - barH;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.roundRect(x, y, Math.max(barW, 2), barH, [4, 4, 0, 0]);
+    ctx.fill();
+    ctx.fillStyle = '#212529';
+    ctx.font = '11px system-ui';
+    ctx.textAlign = 'center';
+    ctx.fillText(String(v), x + barW / 2, y - 4);
+    ctx.save();
+    ctx.translate(x + barW / 2, H - 4);
+    ctx.rotate(-Math.PI / 6);
+    ctx.textAlign = 'right';
+    ctx.font = '10px system-ui';
+    ctx.fillStyle = '#6c757d';
+    ctx.fillText(labels[i] || '', 0, 0);
+    ctx.restore();
+  });
+}
+
+// ── API fetch helpers ───────────────────────────────────────────────────────
+
+async function fetchSummary() {
+  try {
+    return await api('/api/summary');
+  } catch (_) {
+    return null;
+  }
+}
+
+// ── Persona funnel reconstruction ────────────────────────────────────────────
+// Event type trong summary là tên Iglu schema (product_view, add_to_cart, ...).
+// Mỗi persona để lại một "chữ ký" sự kiện đặc trưng:
+//   Lina (Window Shopper): product_view, page_view, scroll_depth
+//   Minh (Decisive Buyer): product_view → add_to_cart → begin_checkout → purchase_observed
+//   Hoa (Researcher): search, product_view, scroll_depth
+//   Quang (Cart Abandoner): add_to_cart, cart_abandoned
+
+function derivePersonaStats(personas = {}) {
+  const shape = {
+    lina: ['product_views', 'page_views', 'scroll_depth'],
+    minh: ['product_views', 'add_to_cart', 'begin_checkout', 'purchase_observed'],
+    hoa: ['searches', 'product_views', 'scroll_depth'],
+    quang: ['add_to_cart', 'cart_abandoned'],
+  };
+  const keys = { product_views: 'product_view', page_views: 'page_view', searches: 'search' };
+  return Object.fromEntries(Object.entries(shape).map(([persona, fields]) => [persona,
+    Object.fromEntries(fields.map(field => [field, (personas[persona] || {})[keys[field] || field] || 0]))]));
+}
+
+// ── Render: stats cards ───────────────────────────────────────────────────────
+
+function renderStatsCards(summary) {
+  const {
+    event_count = 0,
+    counts = {},
+    unique_users = 0,
+    unique_sessions = 0,
+    cart_abandon_rate = 0,
+    failed_count = 0,
+  } = summary;
+  const typeEntries = Object.entries(counts).sort((a, b) => b[1] - a[1]);
+
+  return `
+    <div class="stats-grid">
+      <div class="stat-card">
+        <div class="stat-value">${event_count.toLocaleString()}</div>
+        <div class="stat-label">Tổng sự kiện</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-value">${unique_users.toLocaleString()}</div>
+        <div class="stat-label">Người dùng duy nhất</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-value">${unique_sessions.toLocaleString()}</div>
+        <div class="stat-label">Phiên duy nhất</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-value" style="color:${cart_abandon_rate > 50 ? 'var(--danger)' : 'var(--success)'}">
+          ${cart_abandon_rate}%
+        </div>
+        <div class="stat-label">Tỷ lệ bỏ giỏ hàng</div>
+      </div>
+      ${typeEntries.slice(0, 4).map(([k, v]) => `
+        <div class="stat-card">
+          <div class="stat-value" style="font-size:1.5rem">${v.toLocaleString()}</div>
+          <div class="stat-label">${k}</div>
+        </div>`).join('')}
+      ${failed_count > 0 ? `
+        <div class="stat-card">
+          <div class="stat-value" style="font-size:1.5rem;color:var(--warning)">${failed_count.toLocaleString()}</div>
+          <div class="stat-label">Event lỗi (bad stream)</div>
+        </div>` : ''}
+    </div>`;
+}
+
+// ── Render: Persona funnel section ───────────────────────────────────────────
+
+function renderPersonaFunnels(personaStats, summary) {
+  const { counts = {} } = summary;
+  const get = (key) => counts[key] || 0;
+
+  const purchaseCount = get('purchase_observed');
+  const cartAdd = get('add_to_cart');
+  const checkoutCount = get('begin_checkout');
+
+  return `
+    <div class="card" style="margin-top:1.5rem">
+      <h3 class="section-title">👤 Hành vi theo kịch bản bot</h3>
+      <p style="font-size:.8rem;color:var(--muted);margin-bottom:1rem">
+        Số sự kiện được nhóm theo persona do bot gửi; thao tác thủ công không gán persona.
+      </p>
+
+      <div class="persona-grid">
+        <!-- Lina: Window Shopper -->
+        <div class="persona-card">
+          <span class="badge-persona badge-lina">Lina — Window Shopper</span>
+          <p>Duyệt nhiều sản phẩm, ý định thấp. Mục tiêu: xây depth signal.</p>
+          <div class="funnel">
+            <div class="funnel-step">
+              <span>page_view</span>
+              <strong>${personaStats.lina.page_views}</strong>
+            </div>
+          </div>
+          <div class="funnel">
+            <div class="funnel-step">
+              <span>product_view</span>
+              <strong>${personaStats.lina.product_views}</strong>
+            </div>
+          </div>
+          <div class="funnel">
+            <div class="funnel-step">
+              <span>scroll_depth</span>
+              <strong>${personaStats.lina.scroll_depth}</strong>
+            </div>
+          </div>
+          <p class="persona-steps">→ add_to_cart: <strong>0 hoặc rất ít</strong></p>
+          <p class="persona-steps" style="color:var(--success)">✓ Chữ ký: nhiều product_view, ít cart</p>
+        </div>
+
+        <!-- Minh: Decisive Buyer -->
+        <div class="persona-card">
+          <span class="badge-persona badge-minh">Minh — Decisive Buyer</span>
+          <p>Thêm 1-2 sản phẩm, hoàn tất nhanh. Mục tiêu: clear purchase signal.</p>
+          <div class="funnel">
+            <div class="funnel-step">
+              <span>product_view</span>
+              <strong>${personaStats.minh.product_views}</strong>
+            </div>
+          </div>
+          <div class="funnel">
+            <div class="funnel-step">
+              <span>add_to_cart</span>
+              <strong>${personaStats.minh.add_to_cart}</strong>
+            </div>
+          </div>
+          <div class="funnel">
+            <div class="funnel-step">
+              <span>begin_checkout</span>
+              <strong>${personaStats.minh.begin_checkout}</strong>
+            </div>
+          </div>
+          <div class="funnel">
+            <div class="funnel-step">
+              <span>purchase_observed</span>
+              <strong>${personaStats.minh.purchase_observed}</strong>
+            </div>
+          </div>
+          <p class="persona-steps" style="color:var(--success)">✓ Chữ ký: đầy đủ phễu → purchase</p>
+        </div>
+
+        <!-- Hoa: Researcher -->
+        <div class="persona-card">
+          <span class="badge-persona badge-hoa">Hoa — Researcher</span>
+          <p>Tìm kiếm, đọc specs, so sánh (không mua). Mục tiêu: high-engagement non-buyer.</p>
+          <div class="funnel">
+            <div class="funnel-step">
+              <span>search</span>
+              <strong>${personaStats.hoa.searches}</strong>
+            </div>
+          </div>
+          <div class="funnel">
+            <div class="funnel-step">
+              <span>product_view</span>
+              <strong>${personaStats.hoa.product_views}</strong>
+            </div>
+          </div>
+          <div class="funnel">
+            <div class="funnel-step">
+              <span>scroll_depth</span>
+              <strong>${personaStats.hoa.scroll_depth}</strong>
+            </div>
+          </div>
+          <p class="persona-steps">→ purchase_observed: <strong>0</strong></p>
+          <p class="persona-steps" style="color:var(--warning)">✓ Chữ ký: search cao + product_view nhưng không mua</p>
+        </div>
+
+        <!-- Quang: Cart Abandoner -->
+        <div class="persona-card">
+          <span class="badge-persona badge-quang">Quang — Cart Abandoner</span>
+          <p>Thêm nhiều sản phẩm, bỏ dở ở checkout. Mục tiêu: cart_abandoned + timing.</p>
+          <div class="funnel">
+            <div class="funnel-step">
+              <span>add_to_cart</span>
+              <strong>${personaStats.quang.add_to_cart}</strong>
+            </div>
+          </div>
+          <div class="funnel">
+            <div class="funnel-step">
+              <span>cart_abandoned</span>
+              <strong>${personaStats.quang.cart_abandoned}</strong>
+            </div>
+          </div>
+          <p class="persona-steps">→ begin_checkout: <strong>rất ít</strong></p>
+          <p class="persona-steps" style="color:var(--danger)">✓ Chữ ký: nhiều add_to_cart, nhiều cart_abandoned</p>
+        </div>
+      </div>
+
+      <!-- Minh's conversion funnel bar -->
+      ${purchaseCount > 0 || checkoutCount > 0 || cartAdd > 0 ? `
+      <div style="margin-top:1rem">
+        <h4 style="font-size:.9rem;margin-bottom:.5rem">Số sự kiện toàn hệ thống — chưa phải phễu phiên</h4>
+        <div style="display:flex;gap:.5rem;align-items:flex-end;flex-wrap:wrap">
+          ${[
+            { label: 'product_view', count: get('product_view') },
+            { label: 'add_to_cart', count: cartAdd },
+            { label: 'begin_checkout', count: checkoutCount },
+            { label: 'purchase', count: purchaseCount },
+          ].map((step, i, arr) => {
+            const max = arr[0].count || 1;
+            const pct = Math.max(Math.round((step.count / max) * 100), 2);
+            const color = i === arr.length - 1 ? 'var(--success)' : i === 0 ? 'var(--primary)' : 'var(--warning)';
+            return `
+              <div style="flex:1;min-width:80px;text-align:center">
+                <div style="height:${Math.max(pct * 1.5, 8)}px;background:${color};border-radius:4px 4px 0 0;margin-bottom:.25rem"></div>
+                <div style="font-size:.7rem;color:var(--muted)">${step.label}</div>
+                <div style="font-size:.8rem;font-weight:700">${step.count}</div>
+                <div style="font-size:.7rem;color:var(--muted)">${pct}%</div>
+              </div>`;
+          }).join('')}
+        </div>
+      </div>` : ''}
+    </div>`;
+}
+
+// ── Render: Top search queries & wishlisted products ─────────────────────────
+
+function renderInsightLists(summary) {
+  const { counts = {}, top_searches = [], top_wishlist = [] } = summary;
+  const searchCount = counts['search'] || 0;
+  const wishlistCount = counts['wishlist_add'] || 0;
+
+  const searchRows = top_searches.length
+    ? top_searches.map((s) => `
+        <li>
+          <span class="insight-label">${s.query}</span>
+          <span class="insight-count">${s.count}</span>
+        </li>`).join('')
+    : `<li><span class="insight-label">Chưa có dữ liệu</span><span class="insight-count">—</span></li>`;
+
+  const wishlistRows = top_wishlist.length
+    ? top_wishlist.map((w) => `
+        <li>
+          <span class="insight-label">${w.product_id}</span>
+          <span class="insight-count">${w.count}</span>
+        </li>`).join('')
+    : `<li><span class="insight-label">Chưa có dữ liệu</span><span class="insight-count">—</span></li>`;
+
+  return `
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:1rem;margin-top:1.5rem">
+      <div class="card">
+        <h3 class="section-title">🔍 Top tìm kiếm (search)</h3>
+        <p style="font-size:.8rem;color:var(--muted);margin-bottom:.5rem">
+          ${searchCount > 0
+            ? `${searchCount} sự kiện search được ghi nhận trong Snowplow.`
+            : 'Chưa có sự kiện search. Hãy thử thanh tìm kiếm ở trang danh mục.'}
+        </p>
+        <ul class="insight-list">${searchRows}</ul>
+      </div>
+      <div class="card">
+        <h3 class="section-title">🤍 Top wishlist (wishlist_add)</h3>
+        <p style="font-size:.8rem;color:var(--muted);margin-bottom:.5rem">
+          ${wishlistCount > 0
+            ? `${wishlistCount} sự kiện wishlist được ghi nhận trong Snowplow.`
+            : 'Chưa có sự kiện wishlist. Nhấn nút 🤍 Wishlist trên trang chi tiết sản phẩm.'}
+        </p>
+        <ul class="insight-list">${wishlistRows}</ul>
+      </div>
+    </div>`;
+}
+
+// ── Main render ───────────────────────────────────────────────────────────────
+
+async function renderDashboard() {
+  const container = document.getElementById('dashboard-content');
+  if (!container) return;
+
+  const summary = await fetchSummary();
+
+  if (!summary) {
+    container.innerHTML = `
+      <div class="empty-state">
+        <p>Không thể kết nối đến Demo API tại <code>${API_BASE}</code>.</p>
+        <p>Khởi động bằng: <code>python -m src.website.api.server</code></p>
+      </div>`;
+    return;
+  }
+
+  if (summary.snowplow_available === false) {
+    container.innerHTML = `
+      <div class="empty-state">
+        <p>⚠️ Không đọc được dữ liệu từ Snowplow.</p>
+        <p>${summary.message || 'Bộ quan sát Kafka chưa sẵn sàng.'}</p>
+        <p>Khởi động bằng: <code>.venv/bin/python -m src.website.sources.runtime up</code></p>
+      </div>`;
+    return;
+  }
+
+  const { event_count = 0, counts = {}, window_hours = 24 } = summary;
+  const typeEntries = Object.entries(counts).sort((a, b) => b[1] - a[1]);
+  const labels = typeEntries.map(([k]) => k);
+  const values = typeEntries.map(([, v]) => v);
+
+  const personaStats = derivePersonaStats(summary.personas);
+
+  container.innerHTML = `
+    <h2>CDP Demo Dashboard</h2>
+    <p style="color:var(--muted);font-size:.85rem">
+      Nguồn: <code>Kafka → bộ quan sát</code> — ${event_count.toLocaleString()} sự kiện trong ${window_hours} giờ gần nhất.
+      Cập nhật lần cuối: ${new Date().toLocaleTimeString('vi-VN')}
+    </p>
+
+    ${renderStatsCards(summary)}
+
+    <div class="card chart-section">
+      <h3 class="section-title">📊 Sự kiện theo loại (Event Types)</h3>
+      <canvas id="chart-events" style="margin-top:.75rem"></canvas>
+    </div>
+
+    ${renderPersonaFunnels(personaStats, summary)}
+
+    ${renderInsightLists(summary)}
+
+    <div class="card chart-section">
+      <h3 class="section-title">🏷️ Phân bố danh mục (Category Distribution)</h3>
+      <p style="font-size:.8rem;color:var(--muted);margin:.25rem 0 .75rem">
+        Dữ liệu được tổng hợp từ sự kiện product_view.
+      </p>
+      <canvas id="chart-categories" style="margin-top:.5rem"></canvas>
+    </div>
+
+    <div class="card chart-section" style="margin-top:1rem;background:#fffbeb;border-color:#fde68a">
+      <h3 class="section-title">💡 Cách đọc Dashboard</h3>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:1rem;font-size:.85rem">
+        <div>
+          <strong>1. Lina (Window Shopper)</strong>
+          <p style="color:var(--muted);margin:.25rem 0">Nhiều <code>product_view</code> + <code>scroll_depth</code>, ít <code>add_to_cart</code>.</p>
+        </div>
+        <div>
+          <strong>2. Minh (Decisive Buyer)</strong>
+          <p style="color:var(--muted);margin:.25rem 0">Đầy đủ phễu: product_view → add_to_cart → begin_checkout → purchase_observed.</p>
+        </div>
+        <div>
+          <strong>3. Hoa (Researcher)</strong>
+          <p style="color:var(--muted);margin:.25rem 0">Nhiều <code>search</code> + <code>product_view</code> nhưng KHÔNG có <code>purchase_observed</code>.</p>
+        </div>
+        <div>
+          <strong>4. Quang (Cart Abandoner)</strong>
+          <p style="color:var(--muted);margin:.25rem 0">Nhiều <code>add_to_cart</code> + <code>cart_abandoned</code>, ít <code>begin_checkout</code>.</p>
+        </div>
+      </div>
+    </div>`;
+
+  drawBarChart('chart-events', labels, values, '#0d6efd');
+
+  const catLabels = (summary.categories || []).map((c) => c.category_id);
+  const catValues = (summary.categories || []).map((c) => c.count);
+  drawBarChart('chart-categories', catLabels, catValues, '#6f42c1');
+}
+
+// ── Auto-refresh ─────────────────────────────────────────────────────────────
+
+let _dashTimer = null;
+export function startAutoRefresh() {
+  if (_dashTimer) return;
+  _dashTimer = setInterval(renderDashboard, 10000);
+}
+
+export function stopAutoRefresh() {
+  if (_dashTimer) { clearInterval(_dashTimer); _dashTimer = null; }
+}
+
+export { renderDashboard };

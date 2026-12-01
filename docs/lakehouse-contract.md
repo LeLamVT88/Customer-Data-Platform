@@ -149,7 +149,7 @@ chuẩn của Kafka — đọc lại cùng partition/offset không tạo bản g
 > tố `unstruct_event_com_cdp_demo_<event_name>_` thay vì ghép cứng hậu tố.
 > Entity nằm ở `contexts_com_cdp_demo_<entity_name>_<versionIndex>`.
 >
-> Xem `src/demo/api/dashboard.py` (`payload_of`) để tham chiếu cách đọc này.
+> Xem `src/website/api/dashboard.py` (`payload_of`) để tham chiếu cách đọc này.
 
 > **Quan trọng:** `user_id` của Snowplow **không** đồng nghĩa với khách hàng
 > đã xác thực. Xem §6.
@@ -358,9 +358,9 @@ Cột: `customer_id`, `email`, `name`, `registered_at`, `first_event_at`,
 |---|---|
 | `bronze.rees46_events` | `days(event_date)` — dữ liệu lịch sử, không cần batch trong partition |
 | `bronze.web_events` | `days(event_date)` + `bucket(16, app_id)` |
-| `bronze.business_cdc` | `days(change_date)` |
+| `bronze.business_cdc` | `days(event_date)` |
 | `silver.*` | Theo nguồn, giống Bronze |
-| `gold.*` | `days(*_date)`; `gold.customer_360` không partition (nhỏ) |
+| `gold.*` | `days(*_date)`; `customer_360` và `rees46_daily_activity` không partition |
 
 > Bản cũ (đã gỡ) partition theo `bucket(16, batch_id)`. Không dùng lại: `batch_id`
 > là thuộc tính của lần chạy, không phải của dữ liệu — partition theo nó làm
@@ -387,43 +387,21 @@ vào thông báo "job chạy xong".
 
 ---
 
-## 10. Công nghệ dự kiến
+## 10. Công nghệ triển khai
 
-| Thành phần | Lựa chọn | Ghi chú |
-|---|---|---|
-| Compute | Apache Spark (PySpark) | Đọc REES46 bằng **DuckDB streaming** rồi ghi Iceberg, không dùng pandas cho file 5.6 GB |
-| Storage format | Apache Iceberg | `format-version = 2` |
-| Catalog | Iceberg REST catalog (Spark 3.5+) hoặc JDBC catalog (PostgreSQL) | JDBC catalog đơn giản hơn cho local |
-| Object storage | MinIO (S3-compatible) | Chạy local bằng Docker |
-| Orchestration | Airflow | **Chỉ sau khi** pipeline local được nghiệm thu |
-
----
+Spark xử lý và ghi bảng Iceberg v2. DuckDB chuyển CSV REES46 sang Parquet
+tạm trước khi nạp Bronze. Các stack có thể dùng Hadoop catalog trên đĩa
+hoặc JDBC catalog PostgreSQL. Warehouse tương ứng nằm trên đĩa, SeaweedFS,
+MinIO hoặc AWS S3. Xem [cấu hình theo môi trường](lakehouse-deployment.md).
 
 ## 11. Câu hỏi cần thầy/team review
 
-1. **REES46 không có currency.** Giữ `currency = NULL` hay quy ước một currency
-   cho toàn bộ nguồn (ví dụ VND/EUR)? Khuyến nghị: giữ NULL + `quality_flags`.
-2. **Số phân vùng của Bronze web_events.** 16 bucket là quá nhiều cho dataset
+1. **Số phân vùng của Bronze web_events.** 16 bucket là quá nhiều cho dataset
    demo (vài trăm nghìn event). Khuyến nghị: 4, hoặc chỉ partition theo ngày.
-3. **`gold.customer_360` chỉ có khách demo.** Chấp nhận bảng này nhỏ (hàng chục
+2. **`gold.customer_360` chỉ có khách demo.** Chấp nhận bảng này nhỏ (hàng chục
    dòng) hay cần định nghĩa rộng hơn cho tương lai?
-4. **Có cần bảng `gold.product_performance`?** (REES46 có `product_id`,
+3. **Có cần bảng `gold.product_performance`?** (REES46 có `product_id`,
    `category_id`, `price` — đủ để tính doanh số ước tính, nhưng không có
    `quantity` hay `currency` nên chỉ là số lượt xem.)
-5. **Thời gian giữ dữ liệu.** Kafka retention 7 ngày có đủ cho demo không, hay
+4. **Thời gian giữ dữ liệu.** Kafka retention 7 ngày có đủ cho demo không, hay
    cần tăng?
-
----
-
-## 12. Checklist bắt đầu
-
-- [ ] Thầy/team review và chốt §11
-- [ ] Dựng stack Iceberg local (catalog + MinIO + Spark)
-- [ ] Viết DDL Bronze cho 4 bảng (§3)
-- [ ] Viết job ingestion REES46 (DuckDB → Bronze)
-- [ ] Viết job ingestion Kafka web (good/bad → Bronze)
-- [ ] Viết job ingestion CDC (→ Bronze)
-- [ ] Viết DDL Silver + Quarantine (§5)
-- [ ] Viết job Silver + bộ kiểm tra chất lượng (§9)
-- [ ] Viết DDL + job Gold (§7)
-- [ ] Bộ kiểm thử: replay, khôi phục, đối soát số dòng

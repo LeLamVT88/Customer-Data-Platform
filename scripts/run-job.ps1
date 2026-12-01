@@ -1,58 +1,109 @@
 <#
 .SYNOPSIS
-    Run a lakehouse job with the correct Java, Hadoop and Spark environment.
-
-.DESCRIPTION
-    PySpark on Windows needs three environment variables that are easy to get
-    wrong:
-      * JAVA_HOME must point at JDK 17 (the default JDK 21 breaks Spark 3.5)
-      * HADOOP_HOME must point at a directory containing bin\winutils.exe
-      * SPARK_LOCAL_IP avoids hostname resolution failures in local mode
+    Run a lakehouse job against the chosen Spark catalog and storage.
 
 .EXAMPLE
-    .\scripts\run-job.ps1 src\pipelines\lakehouse\check_environment.py
+    .\scripts\run-job.ps1 -Stack Filesystem admin.query --tables
+.EXAMPLE
+    .\scripts\run-job.ps1 -Stack Docker admin.apply_ddl --file 01_bronze.sql
+.EXAMPLE
+    .\scripts\run-job.ps1 -Stack S3 -AwsProfile teamate rees46.verify_bronze
 #>
 
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true, Position = 0)]
-    [string]$Script,
+    [Alias('Script')]
+    [string]$Job,
+
+    [ValidateSet('Native', 'Docker', 'S3', 'Filesystem')]
+    [string]$Stack = 'Native',
+
+    [string]$AwsProfile = 'teamate',
 
     [Parameter(ValueFromRemainingArguments = $true)]
     [string[]]$JobArgs
 )
 
 $ErrorActionPreference = 'Stop'
-
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'lakehouse-env.ps1')
 
-$Python = Get-CdpPython -RepoRoot $RepoRoot
-$Jdk17 = Get-CdpJdk17 -RepoRoot $RepoRoot
-$HadoopHome = Get-CdpHadoopHome -RepoRoot $RepoRoot
-
-if (-not (Test-Path $Script)) { throw "Script not found: $Script" }
-
-$env:JAVA_HOME = $Jdk17
-if ($HadoopHome) {
-    $env:HADOOP_HOME = $HadoopHome
-    $env:PATH = "$Jdk17\bin;$HadoopHome\bin;$env:PATH"
-} else {
-    $env:PATH = "$Jdk17\bin;$env:PATH"
+$Package = 'src.lakehouse'
+$LaunchArgs = @('-m', "$Package.$Job")
+if ($Job.EndsWith('.py')) {
+    $ScriptPath = (Resolve-Path -LiteralPath $Job).Path
+    $PackageDir = Join-Path $RepoRoot 'src/lakehouse'
+    $RelativePath = [IO.Path]::GetRelativePath($PackageDir, $ScriptPath)
+    if ($RelativePath -match '^\.\.[\\/]' -or [IO.Path]::IsPathRooted($RelativePath)) {
+        $LaunchArgs = @($ScriptPath)
+    } else {
+        $Module = $RelativePath.Substring(0, $RelativePath.Length - 3) -replace '[\\/]', '.'
+        $LaunchArgs = @('-m', "$Package.$Module")
+    }
 }
-$env:SPARK_LOCAL_IP = '127.0.0.1'
-$env:PYSPARK_PYTHON = $Python
-$env:PYSPARK_DRIVER_PYTHON = $Python
 
-# This is the switch that keeps the job on the local MinIO stack. It is set
-# explicitly, because a leftover CDP_SPARK_CONF in the shell would silently
-# send the local run to S3.
-$env:CDP_SPARK_CONF = Join-Path $RepoRoot 'config\spark\lakehouse.conf'
+$Configs = @{
+    Native = 'lakehouse-native.conf'
+    Docker = 'lakehouse-docker.conf'
+    S3 = 'lakehouse-s3.conf'
+    Filesystem = 'lakehouse-filesystem.conf'
+}
+$Python = Get-CdpPython -RepoRoot $RepoRoot
+$Jdk17 = Get-CdpJdk17
+$HadoopHome = Get-CdpHadoopHome -RepoRoot $RepoRoot
+$PathEntries = @((Join-Path $Jdk17 'bin'))
+$JobEnvironment = @{
+    JAVA_HOME = $Jdk17
+    SPARK_LOCAL_IP = '127.0.0.1'
+    PYSPARK_PYTHON = $Python
+    PYSPARK_DRIVER_PYTHON = $Python
+    CDP_SPARK_CONF = Join-Path $RepoRoot "config/spark/$($Configs[$Stack])"
+}
+if ($HadoopHome) {
+    $JobEnvironment.HADOOP_HOME = $HadoopHome
+    $PathEntries += Join-Path $HadoopHome 'bin'
+}
+$JobEnvironment.PATH = ($PathEntries + @($env:PATH)) -join [IO.Path]::PathSeparator
 
-# Spark logs to stderr; with $ErrorActionPreference = 'Stop' PowerShell would
-# treat every log line as a terminating error. Relax it just around the call.
-$ErrorActionPreference = 'Continue'
-& $Python $Script @JobArgs
-$code = $LASTEXITCODE
-$ErrorActionPreference = 'Stop'
-exit $code
+if ($Stack -eq 'Filesystem' -and -not $env:CDP_LOCAL_WAREHOUSE) {
+    $JobEnvironment.CDP_LOCAL_WAREHOUSE = Join-Path $RepoRoot 'data/lakehouse/warehouse'
+}
+if ($Stack -eq 'S3') {
+    $Exported = & aws configure export-credentials --profile $AwsProfile --format process 2>$null
+    if ($LASTEXITCODE -ne 0 -or -not $Exported) {
+        throw "Could not export credentials for AWS profile '$AwsProfile'"
+    }
+    try {
+        $Credentials = $Exported | Out-String | ConvertFrom-Json
+    } catch {
+        throw "Invalid credential response for AWS profile '$AwsProfile'"
+    }
+    if (-not $Credentials.AccessKeyId -or -not $Credentials.SecretAccessKey) {
+        throw "Incomplete credential response for AWS profile '$AwsProfile'"
+    }
+    $JobEnvironment.AWS_ACCESS_KEY_ID = $Credentials.AccessKeyId
+    $JobEnvironment.AWS_SECRET_ACCESS_KEY = $Credentials.SecretAccessKey
+    $JobEnvironment.AWS_SESSION_TOKEN = $Credentials.SessionToken
+    $JobEnvironment.AWS_REGION = 'ap-southeast-2'
+    $JobEnvironment.AWS_DEFAULT_REGION = 'ap-southeast-2'
+}
+
+$PreviousEnvironment = @{}
+$RunFromRepo = $LaunchArgs[0] -eq '-m'
+if ($RunFromRepo) { Push-Location $RepoRoot }
+try {
+    foreach ($Name in $JobEnvironment.Keys) {
+        $PreviousEnvironment[$Name] = [Environment]::GetEnvironmentVariable($Name)
+        [Environment]::SetEnvironmentVariable($Name, $JobEnvironment[$Name])
+    }
+    $ErrorActionPreference = 'Continue'
+    & $Python @LaunchArgs @JobArgs
+    $Code = $LASTEXITCODE
+} finally {
+    foreach ($Name in $PreviousEnvironment.Keys) {
+        [Environment]::SetEnvironmentVariable($Name, $PreviousEnvironment[$Name])
+    }
+    if ($RunFromRepo) { Pop-Location }
+}
+exit $Code

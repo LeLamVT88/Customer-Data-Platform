@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CDP Demo Store</title>
+  <link rel="stylesheet" href="css/main.css">
+</head>
+<body>
+  <nav class="nav">
+    <a href="#home" class="nav-brand">🛒 CDP Demo Store</a>
+    <div class="nav-links">
+      <a href="#home" class="nav-link" data-page="home">Trang chủ</a>
+      <a href="#catalog" class="nav-link" data-page="catalog">Danh mục</a>
+      <a href="#cart" class="nav-link" data-page="cart">
+        Giỏ hàng <span id="cart-badge" style="display:none"></span>
+      </a>
+      <a href="#dashboard" class="nav-link" data-page="dashboard">Dashboard</a>
+      <a href="#account" class="nav-link" data-page="account">Đăng nhập</a>
+    </div>
+  </nav>
+
+  <div class="container">
+    <!-- HOME -->
+    <div id="page-home" class="page active">
+      <div id="home-content"></div>
+    </div>
+
+    <!-- CATALOG -->
+    <div id="page-catalog" class="page">
+      <div id="catalog-content"></div>
+    </div>
+
+    <!-- PRODUCT DETAIL -->
+    <div id="page-product" class="page">
+      <div id="product-detail"></div>
+    </div>
+
+    <!-- CART -->
+    <div id="page-cart" class="page">
+      <div id="cart-content"></div>
+    </div>
+
+    <!-- CHECKOUT -->
+    <div id="page-checkout" class="page">
+      <div id="checkout-content"></div>
+    </div>
+
+    <!-- DASHBOARD -->
+    <div id="page-dashboard" class="page">
+      <div id="dashboard-content"></div>
+    </div>
+    <div id="page-account" class="page"><div id="account-content"></div></div>
+  </div>
+
+  <div id="status-bar"></div>
+
+  <!-- Snowplow Browser Tracker: gửi event thẳng tới Collector Kafka :9091 -->
+  <script src="vendor/snowplow-browser-tracker.min.js"></script>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
